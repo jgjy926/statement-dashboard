@@ -79,7 +79,7 @@ export async function loadStore() {
 }
 
 // Count of awaiting statements + unresolved parse failures on the Activity tab.
-function updateActivityBadge() {
+export function updateActivityBadge() {
   const ico = document.querySelector('.nav-btn[data-tab="activity"] .nav-ico');
   if (!ico) return;
   const n = activity.attentionCount(store.raw);

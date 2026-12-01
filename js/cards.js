@@ -1,5 +1,5 @@
 // Cards tab: all cards grouped by bank, derived from statements.
-import { store, loadStore, formatMYR, formatDate, showToast } from "./app.js";
+import { store, loadStore, formatMYR, formatDate, showToast, updateActivityBadge } from "./app.js";
 import { deriveCards, setCardPaid, setCardNil, setCardStatus } from "./api.js";
 import { setFilter } from "./transactions.js";
 
@@ -146,6 +146,47 @@ function cardHtml(c) {
     </div>`;
 }
 
+// Paid / no-spend / closed marks only change small dashboard_state maps that
+// deriveCards reads straight from store.raw. So patch the map in place and
+// re-render at once, then save in the background. The old flow reloaded /data
+// after every tap, which re-downloads every year file from Koofr (slow).
+// If the save fails (the API helper already shows an error toast), the
+// touched keys are put back. `patch` maps key → new value; undefined deletes.
+let saveQueue = Promise.resolve();
+async function optimisticWrite(container, mapName, patch, save, toast) {
+  const raw = store.raw;
+  const map = (raw[mapName] = raw[mapName] || {});
+  const before = {};
+  for (const k of Object.keys(patch)) before[k] = map[k];
+  const apply = (vals) => {
+    for (const [k, v] of Object.entries(vals)) {
+      if (v === undefined) delete map[k];
+      else map[k] = v;
+    }
+  };
+  const rerender = () => {
+    updateActivityBadge();
+    // The user may have moved to another tab while the save was in flight.
+    if (location.hash === "#cards") render(container);
+  };
+
+  apply(patch);
+  rerender();
+  // The Worker read-modify-writes dashboard_state.json, so two saves in flight
+  // at once could drop one. Queue them: each starts after the previous ends.
+  const run = saveQueue.then(save);
+  saveQueue = run.catch(() => {});
+  try {
+    await run;
+    showToast(toast);
+  } catch {
+    // A refresh meanwhile replaced store.raw with server truth: leave it.
+    if (store.raw !== raw) return;
+    apply(before);
+    rerender();
+  }
+}
+
 // The Activity tab links each awaiting card here: it sets the card to focus,
 // then navigates to #cards, and render() scrolls to and flashes it.
 let pendingFocus = null;
@@ -203,39 +244,28 @@ export async function render(container) {
 
   // Paid toggle — must not also trigger the card's tap-to-filter.
   container.querySelectorAll(".paid-toggle").forEach((btn) =>
-    btn.addEventListener("click", async (e) => {
+    btn.addEventListener("click", (e) => {
       e.stopPropagation();
       const paid = btn.dataset.paid === "1";
-      btn.disabled = true;
-      try {
-        await setCardPaid({
-          statement_id: btn.dataset.stmt,
-          last4: btn.dataset.last4,
-          paid: !paid,
-        });
-        store.raw = null;
-        await loadStore();
-        showToast(paid ? "Marked unpaid" : "Marked paid");
-        render(container);
-      } catch {
-        btn.disabled = false;
-      }
+      const key = `${btn.dataset.stmt}:${btn.dataset.last4}`;
+      optimisticWrite(container, "paid_status",
+        { [key]: paid ? undefined : { paid: true, paid_at: new Date().toISOString() } },
+        () => setCardPaid({ statement_id: btn.dataset.stmt, last4: btn.dataset.last4, paid: !paid }),
+        paid ? "Marked unpaid" : "Marked paid");
     })
   );
 
   // "Nil <month>" → mark the current awaited cycle as no-spend; "Undo" → clear
   // the no-spend marks again. Both must not trigger the card's tap-to-filter.
-  const nilWrite = async (btn, cycles, nil) => {
-    btn.disabled = true;
-    try {
-      await setCardNil({ bank_id: btn.dataset.bank, last4: btn.dataset.last4, cycles, nil });
-      store.raw = null;
-      await loadStore();
-      showToast(nil ? "Marked no-spend" : "No-spend removed");
-      render(container);
-    } catch {
-      btn.disabled = false;
+  const nilWrite = (btn, cycles, nil) => {
+    const patch = {};
+    for (const ym of cycles) {
+      patch[`${btn.dataset.bank}:${btn.dataset.last4}:${ym}`] =
+        nil ? { nil: true, marked_at: new Date().toISOString() } : undefined;
     }
+    optimisticWrite(container, "nil_statements", patch,
+      () => setCardNil({ bank_id: btn.dataset.bank, last4: btn.dataset.last4, cycles, nil }),
+      nil ? "Marked no-spend" : "No-spend removed");
   };
   container.querySelectorAll(".ccm-nil").forEach((btn) =>
     btn.addEventListener("click", (e) => {
@@ -252,17 +282,18 @@ export async function render(container) {
 
   // "Close" → mark the card closed as of its last statement (asks for a short
   // reason); "Reopen" → clear the mark. Neither may trigger tap-to-filter.
-  const statusWrite = async (btn, body, toast) => {
-    btn.disabled = true;
-    try {
-      await setCardStatus({ bank_id: btn.dataset.bank, last4: btn.dataset.last4, ...body });
-      store.raw = null;
-      await loadStore();
-      showToast(toast);
-      render(container);
-    } catch {
-      btn.disabled = false;
-    }
+  const statusWrite = (btn, body, toast) => {
+    const key = `${btn.dataset.bank}:${btn.dataset.last4}`;
+    const value = body.status === "closed"
+      ? {
+          status: "closed",
+          closed_after: body.closed_after ? body.closed_after.slice(0, 10) : null,
+          reason: (body.reason || "").trim().slice(0, 80) || null,
+        }
+      : undefined;
+    optimisticWrite(container, "card_status", { [key]: value },
+      () => setCardStatus({ bank_id: btn.dataset.bank, last4: btn.dataset.last4, ...body }),
+      toast);
   };
   container.querySelectorAll(".ccm-close").forEach((btn) =>
     btn.addEventListener("click", (e) => {
