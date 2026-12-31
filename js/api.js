@@ -266,10 +266,12 @@ export function applyCardStatus(c, status, entries) {
   const zeroBalance = c.closing_balance != null && Math.abs(Number(c.closing_balance) || 0) < 0.005;
   // Cycles marked no-spend count too: a BT card kept quiet by marking every
   // month Nil is just as finished as one left dormant.
-  const silent = w ? w.missing.length + w.nil.length : 0;
+  // `w` is null when the card is up to date, so nothing is missing.
+  const missing = w ? w.missing.length : 0;
+  const silent = missing + (w ? w.nil.length : 0);
   // A zero balance only counts while a statement is actually missing: an idle
   // card with no spend also bills zero, and its owner marks those cycles Nil.
-  c.suggest_close = silent >= 3 || !!(zeroBalance && w.missing.length);
+  c.suggest_close = silent >= 3 || (zeroBalance && missing > 0);
   return c;
 }
 
