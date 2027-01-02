@@ -5,6 +5,7 @@ import {
 } from "./app.js";
 import { updateTransaction } from "./api.js";
 import { searchRows, applyFilters, distinct } from "./filters.js";
+import { esc } from "./util.js";
 
 let query = "";
 let criteria = {};
@@ -21,10 +22,10 @@ function rowHtml(t) {
   const amt = Number(t.amount) || 0;
   const cls = amt < 0 ? "neg" : "pos";
   return `
-    <li class="txn-row" data-id="${t.id}">
+    <li class="txn-row" data-id="${esc(t.id)}">
       <div class="txn-main">
-        <div class="txn-merchant">${t.merchant || t.description || "—"} ${entryBadge(t.entry_type)}</div>
-        <div class="txn-sub">${formatDate(t.posting_date || t.transaction_date)} | ${t.card?.name || t.bank_id || "—"} · ••${t.card?.last4 || "—"}</div>
+        <div class="txn-merchant">${esc(t.merchant || t.description || "—")} ${entryBadge(t.entry_type)}</div>
+        <div class="txn-sub">${formatDate(t.posting_date || t.transaction_date)} | ${esc(t.card?.name || t.bank_id || "—")} · ••${esc(t.card?.last4 || "—")}</div>
       </div>
       <div class="txn-right">
         <div class="txn-amt ${cls}">${formatMYR(amt)}</div>
@@ -35,7 +36,7 @@ function rowHtml(t) {
 
 function optionList(values, selected) {
   return [`<option value="">All</option>`]
-    .concat(values.map((v) => `<option value="${v}" ${v === selected ? "selected" : ""}>${v}</option>`))
+    .concat(values.map((v) => `<option value="${esc(v)}" ${v === selected ? "selected" : ""}>${esc(v)}</option>`))
     .join("");
 }
 
@@ -44,7 +45,7 @@ function optionList(values, selected) {
 function labelOptionList(items, selected) {
   return [`<option value="">All</option>`]
     .concat(items.map((o) =>
-      `<option value="${o.id}" ${o.id === selected ? "selected" : ""}>${o.label}</option>`))
+      `<option value="${esc(o.id)}" ${o.id === selected ? "selected" : ""}>${esc(o.label)}</option>`))
     .join("");
 }
 
@@ -67,6 +68,7 @@ function statementOptions(rows) {
 
 export async function render(container) {
   if (!store.raw) await loadStore();
+  if (!container.isConnected) return; // the user left this tab while it loaded
   const all = store.rows;
 
   const banks = distinct(all, (t) => t.bank_id);
@@ -81,7 +83,7 @@ export async function render(container) {
   container.innerHTML = `
     <div class="tab-head"><h1>Transactions</h1></div>
     <div class="search-bar">
-      <input id="q" type="search" placeholder="Search merchant, description, amount" value="${query}">
+      <input id="q" type="search" placeholder="Search merchant, description, amount" value="${esc(query)}">
       <button id="toggle-filters" class="ghost-btn">Filters ${activeCount() ? `(${activeCount()})` : ""}</button>
     </div>
 
@@ -173,12 +175,12 @@ function openDetail(id, container) {
 }
 
 function field(label, value) {
-  return `<div class="kv"><span>${label}</span><b>${value ?? "—"}</b></div>`;
+  return `<div class="kv"><span>${label}</span><b>${esc(value ?? "—")}</b></div>`;
 }
 
 function detailView(t) {
   return `
-    <div class="sheet-head"><h2>${t.merchant || t.description}</h2><button id="sheet-close" class="icon-btn">✕</button></div>
+    <div class="sheet-head"><h2>${esc(t.merchant || t.description)}</h2><button id="sheet-close" class="icon-btn">✕</button></div>
     ${field("Amount", formatMYR(t.amount))}
     ${field("Date", formatDate(t.posting_date || t.transaction_date))}
     ${field("Description", t.description)}
@@ -195,18 +197,18 @@ function detailView(t) {
 
 function editView(t) {
   const tagOpts = (store.config?.tags?.fixed || Object.keys(TAG_COLORS))
-    .map((tg) => `<option value="${tg}" ${tg === t.tag ? "selected" : ""}>${tg}</option>`).join("");
+    .map((tg) => `<option value="${esc(tg)}" ${tg === t.tag ? "selected" : ""}>${esc(tg)}</option>`).join("");
   // Edit the single "date" the rest of the UI keys off (posting_date, with
   // transaction_date kept in sync — same convention as manual entries).
   const dateVal = (t.posting_date || t.transaction_date || "").slice(0, 10);
   return `
     <div class="sheet-head"><h2>Edit transaction</h2></div>
-    <label>Date<input id="e-date" type="date" value="${dateVal}"></label>
-    <label>Description<input id="e-desc" value="${(t.description || "").replace(/"/g, "&quot;")}"></label>
-    <label>Amount<input id="e-amt" type="number" step="0.01" value="${t.amount}"></label>
+    <label>Date<input id="e-date" type="date" value="${esc(dateVal)}"></label>
+    <label>Description<input id="e-desc" value="${esc(t.description)}"></label>
+    <label>Amount<input id="e-amt" type="number" step="0.01" value="${esc(t.amount)}"></label>
     <label>Tag<select id="e-tag">${tagOpts}</select></label>
-    <label>Category<input id="e-cat" value="${t.category || ""}"></label>
-    <label>Notes<textarea id="e-notes">${t.notes || ""}</textarea></label>
+    <label>Category<input id="e-cat" value="${esc(t.category)}"></label>
+    <label>Notes<textarea id="e-notes">${esc(t.notes)}</textarea></label>
     <div class="sheet-actions">
       <button id="cancel-btn" class="ghost-btn">Cancel</button>
       <button id="save-btn" class="primary-btn">Save</button>

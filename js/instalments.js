@@ -24,6 +24,7 @@ import {
 } from "./app.js";
 import { createInstalmentPlan, updateInstalmentPlan, deleteInstalmentPlan } from "./api.js";
 import { instalmentTrend } from "./charts.js";
+import { esc, todayIso } from "./util.js";
 
 const PROGRESS_RE = /:\s*(\d+)\s*\/\s*(\d+)/; // e.g. ":007/012"
 
@@ -49,11 +50,6 @@ function addMonths(ym, delta) {
   const idx = y * 12 + (m - 1) + delta;
   return `${Math.floor(idx / 12)}-${String((idx % 12) + 1).padStart(2, "0")}`;
 }
-function todayIso() {
-  const d = new Date();
-  const p = (n) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
-}
 // "YYYY-MM-DD" `n` months after `iso`, day clamped to the target month's length.
 function addMonthsIso(iso, n) {
   const ym = addMonths(iso.slice(0, 7), n);
@@ -64,7 +60,7 @@ function addMonthsIso(iso, n) {
 }
 function monthLabel(iso) {
   const d = new Date(`${String(iso).slice(0, 7)}-01T00:00:00`);
-  return isNaN(d) ? iso : d.toLocaleDateString("en-GB", { month: "short", year: "numeric" });
+  return isNaN(d) ? esc(iso) : d.toLocaleDateString("en-GB", { month: "short", year: "numeric" });
 }
 
 // A plan groups by merchant + tenure + card + ROUNDED monthly. Rounding to the
@@ -211,7 +207,7 @@ function untrackedHtml(list) {
     ${list.map((g, i) => `<div class="untracked-row">
       <div class="untracked-main">
         <strong>${esc(g.name)}</strong> ${tagChip(g.tag)}
-        <div class="plan-meta">${esc(bank(g.bank_id))}${g.last4 ? ` ••${g.last4}` : ""} · ${formatMYR(g.monthly)} ·
+        <div class="plan-meta">${esc(bank(g.bank_id))}${g.last4 ? ` ••${esc(g.last4)}` : ""} · ${formatMYR(g.monthly)} ·
           on ${g.count} statement${g.count === 1 ? "" : "s"}${g.first ? ` since ${monthLabel(g.first)}` : ""}${g.last && g.last !== g.first ? ` · last ${monthLabel(g.last)}` : ""}</div>
       </div>
       <button class="ghost-btn" data-track="${i}">Track as plan</button>
@@ -335,12 +331,12 @@ function monthlyHtml(byMonth, active) {
       <ul class="mom-list">
         ${rows.map((r) => `<li class="mom-row">
           <div class="mom-main"><strong>${esc(r.name)}</strong> ${tagChip(r.tag)}${r.status === "new" ? `<span class="mom-badge new">new</span>` : ""}
-            <div class="plan-meta" style="margin:2px 0 0">${r.last4 ? `••${r.last4}` : ""}${r.progress ? ` · ${r.progress}` : ""}</div></div>
+            <div class="plan-meta" style="margin:2px 0 0">${r.last4 ? `••${esc(r.last4)}` : ""}${r.progress ? ` · ${r.progress}` : ""}</div></div>
           <div class="mom-amt">${formatMYR(r.amount)}${r.delta ? `<span class="mom-sub">${r.delta > 0 ? "▲" : "▼"} ${formatMYR(Math.abs(r.delta))}</span>` : ""}</div>
         </li>`).join("")}
         ${ended.map((r) => `<li class="mom-row ended">
           <div class="mom-main"><strong>${esc(r.name)}</strong> ${tagChip(r.tag)}<span class="mom-badge ended">ended</span>
-            <div class="plan-meta" style="margin:2px 0 0">${r.last4 ? `••${r.last4} · ` : ""}not on ${curLbl}</div></div>
+            <div class="plan-meta" style="margin:2px 0 0">${r.last4 ? `••${esc(r.last4)} · ` : ""}not on ${curLbl}</div></div>
           <div class="mom-amt">—<span class="mom-sub">was ${formatMYR(r.amount)}</span></div>
         </li>`).join("")}
       </ul>
@@ -443,6 +439,7 @@ function withDerived(p) {
 
 export async function render(container) {
   if (!store.raw) await loadStore();
+  if (!container.isConnected) return; // the user left this tab while it loaded
 
   // The statement is the source of truth: once a parsed row carries the plan's
   // ":NNN/NNN" counter, the auto plan wins and the placeholder the user
@@ -531,9 +528,9 @@ function planHtml(p) {
         <span class="plan-src ${p.source}">${p.source === "auto" ? "auto" : "manual"}</span>
       </div>
       <div class="plan-meta">
-        ${p.last4 ? `••${p.last4} · ` : ""}${formatMYR(p.monthly)}/mo ·
+        ${p.last4 ? `••${esc(p.last4)} · ` : ""}${formatMYR(p.monthly)}/mo ·
         ${p.done ? "completed" : `month ${p.current} of ${p.tenure}`}
-        ${p.start_month ? ` · from ${p.start_month}` : ""}
+        ${p.start_month ? ` · from ${esc(p.start_month)}` : ""}
         ${p.final_date ? ` · ${p.done ? "cleared on" : "last on"} ${monthLabel(p.final_date)} statement` : ""}
         ${p.projected && !p.done ? `<span class="plan-note">counted past the last parsed statement</span>` : ""}
         ${p.supersedes?.length ? `<span class="plan-note">replaces your manual ${p.supersedes.map((m) => `"${esc(m.name)}"`).join(", ")}</span>` : ""}
@@ -546,10 +543,10 @@ function planHtml(p) {
         <span class="plan-pct">${p.pct}%</span>
       </div>
       ${p.source === "manual" ? `<div class="plan-actions">
-        <button class="ghost-btn" data-edit="${p.id}">Edit</button>
-        <button class="ghost-btn danger" data-del="${p.id}">Delete</button>
+        <button class="ghost-btn" data-edit="${esc(p.id)}">Edit</button>
+        <button class="ghost-btn danger" data-del="${esc(p.id)}">Delete</button>
       </div>` : p.supersedes?.length ? `<div class="plan-actions">
-        ${p.supersedes.map((m) => `<button class="ghost-btn danger" data-del="${m.id}">Delete manual "${esc(m.name)}"</button>`).join("")}
+        ${p.supersedes.map((m) => `<button class="ghost-btn danger" data-del="${esc(m.id)}">Delete manual "${esc(m.name)}"</button>`).join("")}
       </div>` : ""}
     </div>`;
 }
@@ -563,15 +560,15 @@ function openForm(plan, container, prefill = null) {
   node.innerHTML = `
     <div class="sheet-head"><h2>${isEdit ? "Edit" : "Add"} plan</h2><button id="sheet-close" class="icon-btn">✕</button></div>
     <label>Name<input id="p-name" value="${esc(values?.name)}"></label>
-    <label>Monthly amount (RM)<input id="p-monthly" type="number" step="0.01" value="${values?.monthly ?? ""}"></label>
-    <label>Tenure (months)<input id="p-tenure" type="number" value="${values?.tenure ?? ""}"></label>
+    <label>Monthly amount (RM)<input id="p-monthly" type="number" step="0.01" value="${esc(values?.monthly)}"></label>
+    <label>Tenure (months)<input id="p-tenure" type="number" value="${esc(values?.tenure)}"></label>
     <label>Start month<input id="p-start" type="month" value="${esc(values?.start_month)}"></label>
     <div class="field-hint">The remaining balance and completion are calculated from the start month automatically.</div>
     <label>Tag<select id="p-tag">
       <option value="Instalment" ${values?.tag === "Instalment" ? "selected" : ""}>Instalment</option>
       <option value="Balance Transfer" ${values?.tag === "Balance Transfer" ? "selected" : ""}>Balance Transfer</option>
     </select></label>
-    <label>Card<select id="p-card"><option value="">—</option>${cards.map((l) => `<option value="${l}" ${values?.last4 === l ? "selected" : ""}>••${l}</option>`).join("")}</select></label>
+    <label>Card<select id="p-card"><option value="">—</option>${cards.map((l) => `<option value="${esc(l)}" ${values?.last4 === l ? "selected" : ""}>••${esc(l)}</option>`).join("")}</select></label>
     <label>Note<textarea id="p-note">${esc(values?.note)}</textarea></label>
     <div class="sheet-actions">
       <button id="p-cancel" class="ghost-btn">Cancel</button>
@@ -619,6 +616,8 @@ async function savePlan(plan, node, container) {
 }
 
 async function removePlan(id, container) {
+  const plan = manualPlans().find((p) => p.id === id);
+  if (!window.confirm(`Delete the plan "${plan?.name || id}"?`)) return;
   try {
     await deleteInstalmentPlan(id);
     store.raw = null;
@@ -626,8 +625,4 @@ async function removePlan(id, container) {
     showToast("Plan deleted");
     render(container);
   } catch { /* toast shown by api */ }
-}
-
-function esc(s) {
-  return String(s == null ? "" : s).replace(/"/g, "&quot;").replace(/</g, "&lt;");
 }

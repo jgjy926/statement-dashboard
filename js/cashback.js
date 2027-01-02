@@ -2,6 +2,7 @@
 // (clickable to filter) · transaction list. Period filter by year / month.
 import { store, loadStore, formatMYR, formatDate, skeleton } from "./app.js";
 import { monthlyBars } from "./charts.js";
+import { esc } from "./util.js";
 
 let year = "";       // "" = all years
 let month = "";      // "" = all months ("01".."12")
@@ -17,6 +18,7 @@ function inPeriod(t) {
 
 export async function render(container) {
   if (!store.raw) await loadStore();
+  if (!container.isConnected) return; // the user left this tab while it loaded
 
   const allCB = store.rows.filter(isCashback);
   const cb = allCB.filter(inPeriod);
@@ -57,14 +59,14 @@ export async function render(container) {
 
     <div class="panel">
       <div class="cb-filters">
-        <label>Year<select id="cb-year"><option value="">All</option>${years.map((y) => `<option value="${y}" ${y === year ? "selected" : ""}>${y}</option>`).join("")}</select></label>
+        <label>Year<select id="cb-year"><option value="">All</option>${years.map((y) => `<option value="${esc(y)}" ${y === year ? "selected" : ""}>${esc(y)}</option>`).join("")}</select></label>
         <label>Month<select id="cb-month"><option value="">All</option>${monthOptions(month)}</select></label>
       </div>
       <div class="cards-grid">
         <div class="stat-card"><div class="stat-lbl">Total earned</div><div class="stat-val">${formatMYR(total)}</div></div>
         <div class="stat-card"><div class="stat-lbl">Monthly avg</div><div class="stat-val">${formatMYR(monthlyAvg)}</div></div>
         <div class="stat-card"><div class="stat-lbl">Effective rate</div><div class="stat-val">${rate.toFixed(2)}%</div></div>
-        <div class="stat-card"><div class="stat-lbl">Top card</div><div class="stat-val sm">${bestCard ? `••${bestCard.l4}<br><small>${formatMYR(bestCard.total)}</small>` : "—"}</div></div>
+        <div class="stat-card"><div class="stat-lbl">Top card</div><div class="stat-val sm">${bestCard ? `••${esc(bestCard.l4)}<br><small>${formatMYR(bestCard.total)}</small>` : "—"}</div></div>
       </div>
     </div>
 
@@ -82,20 +84,20 @@ export async function render(container) {
       <p class="hint">Tap a card to filter the list below.</p>
       ${Object.keys(byBank).length ? Object.entries(byBank).map(([bank, b]) => `
         <div class="cb-bank">
-          <div class="cb-bank-head"><b>${store.config?.banks?.[bank]?.bank_name || bank}</b><span>${formatMYR(b.total)}</span></div>
+          <div class="cb-bank-head"><b>${esc(store.config?.banks?.[bank]?.bank_name || bank)}</b><span>${formatMYR(b.total)}</span></div>
           ${Object.entries(b.cards).map(([l4, c]) => `
-            <div class="cb-card-row ${selectedCard === l4 ? "sel" : ""}" data-last4="${l4}">
-              <span>${c.name || "Card"} ••${l4}</span><b>${formatMYR(c.total)}</b>
+            <div class="cb-card-row ${selectedCard === l4 ? "sel" : ""}" data-last4="${esc(l4)}">
+              <span>${esc(c.name || "Card")} ••${esc(l4)}</span><b>${formatMYR(c.total)}</b>
             </div>`).join("")}
         </div>`).join("") : `<div class="empty">No cash back in this period</div>`}
     </div>
 
     <div class="panel">
-      <h2>Transactions ${selectedCard ? `<span class="count-pill">••${selectedCard}</span>` : ""}</h2>
+      <h2>Transactions ${selectedCard ? `<span class="count-pill">••${esc(selectedCard)}</span>` : ""}</h2>
       <ul class="list">
         ${list.length ? list.map((t) => `
           <li class="list-row">
-            <div><strong>${t.merchant || t.description}</strong><div class="txn-sub">${formatDate(t.posting_date || t.transaction_date)} · ••${t.card?.last4 || "—"}</div></div>
+            <div><strong>${esc(t.merchant || t.description)}</strong><div class="txn-sub">${formatDate(t.posting_date || t.transaction_date)} · ••${esc(t.card?.last4 || "—")}</div></div>
             <div class="right txn-amt pos">${formatMYR(t.amount)}</div>
           </li>`).join("") : `<li class="empty">No cash back transactions</li>`}
       </ul>

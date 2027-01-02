@@ -1,6 +1,7 @@
 // Manual Entry tab: add a transaction → POST /entry.
 import { store, loadStore, showToast } from "./app.js";
 import { postManualEntry, deriveCards } from "./api.js";
+import { esc, todayIso } from "./util.js";
 
 // Credit tags store a positive amount; everything else is spend (negative).
 // Matches the parser's convention (see transaction_parser.py).
@@ -13,16 +14,17 @@ function signedAmount(tag, magnitude) {
 
 export async function render(container) {
   if (!store.raw) await loadStore();
+  if (!container.isConnected) return; // the user left this tab while it loaded
 
   const cards = deriveCards(store.raw);
   const banks = [...new Set(cards.map((c) => c.bank_id))];
   const tags = store.config?.tags?.fixed || [];
   const cats = [...new Set(store.rows.map((t) => t.category || t.merchant_category).filter(Boolean))].sort();
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayIso();
 
   const bankOpts = banks.map((b) =>
-    `<option value="${b}">${store.config?.banks?.[b]?.bank_name || b}</option>`).join("");
-  const tagOpts = tags.map((t) => `<option value="${t}">${t}</option>`).join("");
+    `<option value="${esc(b)}">${esc(store.config?.banks?.[b]?.bank_name || b)}</option>`).join("");
+  const tagOpts = tags.map((t) => `<option value="${esc(t)}">${esc(t)}</option>`).join("");
 
   container.innerHTML = `
     <div class="tab-head"><h1>Add transaction</h1></div>
@@ -39,7 +41,7 @@ export async function render(container) {
       <label>Amount (RM) *<input type="number" step="0.01" min="0" id="m-amt" required></label>
       <label>Tag *<select id="m-tag" required><option value="">Select…</option>${tagOpts}</select></label>
       <label>Category<input id="m-cat" list="cat-list"><datalist id="cat-list">${
-        cats.map((c) => `<option value="${c}">`).join("")}</datalist></label>
+        cats.map((c) => `<option value="${esc(c)}">`).join("")}</datalist></label>
 
       <details class="adv"><summary>Foreign currency (optional)</summary>
         <label>Original amount<input type="number" step="0.01" id="m-oamt"></label>
@@ -66,7 +68,7 @@ export async function render(container) {
   function refreshCards() {
     const list = cards.filter((c) => c.bank_id === bankSel.value);
     const opts = list
-      .map((c) => `<option value="${c.last4}">${c.name || c.last4} ••${c.last4} (${c.network || "?"})</option>`)
+      .map((c) => `<option value="${esc(c.last4)}">${esc(c.name || c.last4)} ••${esc(c.last4)} (${esc(c.network || "?")})</option>`)
       .join("");
     cardSel.innerHTML = (bankSel.value ? opts : "") + `<option value="${NEW_CARD}">+ Add new card…</option>`;
     toggleNewCard();

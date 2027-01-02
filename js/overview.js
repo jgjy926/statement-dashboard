@@ -2,6 +2,7 @@
 import { store, loadStore, formatMYR, formatDate, skeleton } from "./app.js";
 import { deriveCards } from "./api.js";
 import { donutByCategory, lineByMonth } from "./charts.js";
+import { esc, todayIso } from "./util.js";
 
 let range = "this"; // this | last | 3m | custom
 let customFrom = "";
@@ -33,6 +34,7 @@ function inRange(t, from, to) {
 
 export async function render(container) {
   if (!store.raw) await loadStore();
+  if (!container.isConnected) return; // the user left this tab while it loaded
   const [from, to] = rangeBounds();
   const rows = store.rows.filter((t) => inRange(t, from, to));
 
@@ -47,11 +49,13 @@ export async function render(container) {
     .filter((c) => !c.paid)
     .reduce((s, c) => s + (Number(c.due_amount) || 0), 0);
 
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const today = todayIso();
+  // Only cards that owe something. Ones past their date stay, marked as such:
+  // an unpaid bill must not vanish from the list the day after it was due.
   const upcoming = cards
-    .filter((c) => c.due_date && !c.paid)
+    .filter((c) => c.due_date && !c.paid && Number(c.due_amount) > 0)
     .sort((a, b) => a.due_date.localeCompare(b.due_date));
-  const nextDue = upcoming.find((c) => c.due_date >= todayIso) || upcoming[0];
+  const nextDue = upcoming.find((c) => c.due_date >= today) || upcoming[0];
 
   container.innerHTML = `
     <div class="tab-head">
@@ -85,7 +89,7 @@ export async function render(container) {
       <ul class="list">
         ${upcoming.length ? upcoming.map((c) => `
           <li class="list-row">
-            <div><strong>${c.name || c.bank_id}</strong> ••${c.last4}</div>
+            <div><strong>${esc(c.name || c.bank_id)}</strong> ••${esc(c.last4)}${c.due_date < today ? ` <span class="past-due">past due</span>` : ""}</div>
             <div class="right">${formatDate(c.due_date)}<br><small>${formatMYR(c.due_amount)}</small></div>
           </li>`).join("") : `<li class="empty">No upcoming due dates</li>`}
       </ul>

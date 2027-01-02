@@ -1,5 +1,6 @@
 // All Worker calls live here. The dashboard never touches Koofr directly.
-import { API_BASE, AUTH_SECRET } from "./config.js";
+import { API_BASE } from "./config.js";
+import { getToken } from "./auth.js";
 import { showToast } from "./app.js";
 
 class ApiError extends Error {
@@ -18,7 +19,7 @@ async function request(path, { method = "GET", body } = {}) {
     res = await fetch(`${API_BASE}${path}`, {
       method,
       headers: {
-        Authorization: `Bearer ${AUTH_SECRET}`,
+        Authorization: `Bearer ${getToken()}`,
         ...(body ? { "Content-Type": "application/json" } : {}),
       },
       body: body ? JSON.stringify(body) : undefined,
@@ -413,7 +414,8 @@ export function deriveCards(data) {
   const cards = [...byKey.values()];
   for (const c of cards) {
     const pk = `${c.cycle_statement_id}:${c.last4}`;
-    c.paid = !!(paidStatus[pk] && paidStatus[pk].paid);
+    // Manual-only cards have no statement, so there is nothing to mark paid.
+    c.paid = !!(c.cycle_statement_id && paidStatus[pk] && paidStatus[pk].paid);
     c.spend = spendByKey[`${c.bank_id}:${c.last4}`] || 0;
     if (c.required_swipes) {
       const key = `${c.bank_id}:${c.last4}`;

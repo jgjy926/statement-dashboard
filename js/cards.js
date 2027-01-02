@@ -1,7 +1,8 @@
 // Cards tab: all cards grouped by bank, derived from statements.
-import { store, loadStore, formatMYR, formatDate, showToast, updateActivityBadge } from "./app.js";
+import { store, loadStore, formatMYR, formatDate, showToast, updateActivityBadge, rerenderTab } from "./app.js";
 import { deriveCards, setCardPaid, setCardNil, setCardStatus } from "./api.js";
 import { setFilter } from "./transactions.js";
+import { esc } from "./util.js";
 
 const NETWORK = {
   visa: { label: "VISA", cls: "visa" },
@@ -11,19 +12,19 @@ const NETWORK = {
 
 function netBadge(network) {
   const n = NETWORK[(network || "").toLowerCase()] || { label: network || "Card", cls: "generic" };
-  return `<span class="net ${n.cls}">${n.label}</span>`;
+  return `<span class="net ${n.cls}">${esc(n.label)}</span>`;
 }
 
 export function monthYear(iso) {
   const d = new Date(`${(iso || "").slice(0, 10)}T00:00:00`);
-  if (isNaN(d)) return iso || "—";
+  if (isNaN(d)) return esc(iso) || "—";
   return d.toLocaleDateString("en-GB", { month: "short", year: "numeric" });
 }
 
 // A short month like "Aug" (no year), for compact buttons.
 function monthShort(iso) {
   const d = new Date(`${(iso || "").slice(0, 10)}T00:00:00`);
-  if (isNaN(d)) return iso || "";
+  if (isNaN(d)) return esc(iso);
   return d.toLocaleDateString("en-GB", { month: "short" });
 }
 
@@ -64,7 +65,7 @@ export function watchParts(w) {
 function missingBanner(c) {
   const w = c.stmt_watch;
   if (!w) return "";
-  const attrs = `data-bank="${c.bank_id}" data-last4="${c.last4}"`;
+  const attrs = `data-bank="${esc(c.bank_id)}" data-last4="${esc(c.last4)}"`;
   let html = "";
 
   if (w.missing.length) {
@@ -96,17 +97,17 @@ function missingBanner(c) {
 
 // A closed card: no figures or warnings, just what it was and a way back.
 function closedCardHtml(c) {
-  const bits = [c.closed.reason, c.closed.closed_after && `last statement ${monthYear(c.closed.closed_after)}`]
+  const bits = [esc(c.closed.reason), c.closed.closed_after && `last statement ${monthYear(c.closed.closed_after)}`]
     .filter(Boolean).join(" · ");
   return `
-    <div class="credit-card is-closed" id="card-${c.bank_id}-${c.last4}" data-bank="${c.bank_id}" data-last4="${c.last4}">
+    <div class="credit-card is-closed" id="card-${esc(c.bank_id)}-${esc(c.last4)}" data-bank="${esc(c.bank_id)}" data-last4="${esc(c.last4)}">
       <div class="cc-head">
-        <span class="cc-title">${c.name || "Card"}</span>
+        <span class="cc-title">${esc(c.name || "Card")}</span>
         <span class="cc-tags"><span class="closed-badge">CLOSED</span>${netBadge(c.network)}</span>
       </div>
-      <div class="cc-num">•••• ${c.last4}</div>
+      <div class="cc-num">•••• ${esc(c.last4)}</div>
       ${bits ? `<div class="cc-closed-note">${bits}</div>` : ""}
-      <button class="cc-reopen" data-bank="${c.bank_id}" data-last4="${c.last4}">↩︎ Reopen</button>
+      <button class="cc-reopen" data-bank="${esc(c.bank_id)}" data-last4="${esc(c.last4)}">↩︎ Reopen</button>
     </div>`;
 }
 
@@ -116,16 +117,16 @@ function cardHtml(c) {
     : null;
   const hasDue = Number(c.due_amount) > 0;
   return `
-    <div class="credit-card ${c.paid ? "is-paid" : ""}" id="card-${c.bank_id}-${c.last4}" data-bank="${c.bank_id}" data-last4="${c.last4}">
+    <div class="credit-card ${c.paid ? "is-paid" : ""}" id="card-${esc(c.bank_id)}-${esc(c.last4)}" data-bank="${esc(c.bank_id)}" data-last4="${esc(c.last4)}">
       <div class="cc-head">
-        <span class="cc-title">${c.name || "Card"}</span>
+        <span class="cc-title">${esc(c.name || "Card")}</span>
         <span class="cc-tags">
           ${c.paid ? `<span class="paid-badge">PAID</span>` : ""}
           ${c.is_supplementary ? `<span class="supp">SUPP</span>` : ""}
           ${netBadge(c.network)}
         </span>
       </div>
-      <div class="cc-num">•••• ${c.last4}</div>
+      <div class="cc-num">•••• ${esc(c.last4)}</div>
       <div class="cc-figures">
         ${hasDue ? `<span><i>Due</i> ${formatMYR(c.due_amount)}</span>
         <span><i>by</i> ${formatDate(c.due_date)}</span>` : ""}
@@ -136,12 +137,12 @@ function cardHtml(c) {
       </div>
       ${usage != null ? `<div class="usage"><div class="usage-fill" style="width:${usage}%"></div></div>` : ""}
       ${missingBanner(c)}
-      ${c.required_swipes ? `<div class="sweep">
-        <span><i>Sweeps</i> ${c.sweeps}/${c.required_swipes}</span>
+      ${Number(c.required_swipes) ? `<div class="sweep">
+        <span><i>Sweeps</i> ${c.sweeps}/${Number(c.required_swipes)}</span>
         <span><i>To waive</i> ${c.sweeps_pending}</span>
         ${c.months_left != null ? `<span><i>Resets in</i> ${c.months_left}mo</span>` : ""}
       </div>` : ""}
-      ${!c.is_supplementary ? `<button class="paid-toggle" data-stmt="${c.cycle_statement_id}" data-last4="${c.last4}" data-paid="${c.paid ? 1 : 0}">
+      ${!c.is_supplementary && c.cycle_statement_id ? `<button class="paid-toggle" data-stmt="${esc(c.cycle_statement_id)}" data-last4="${esc(c.last4)}" data-paid="${c.paid ? 1 : 0}">
         ${c.paid ? "↩︎ Unpaid" : "✓ Paid"}</button>` : ""}
     </div>`;
 }
@@ -153,7 +154,7 @@ function cardHtml(c) {
 // If the save fails (the API helper already shows an error toast), the
 // touched keys are put back. `patch` maps key → new value; undefined deletes.
 let saveQueue = Promise.resolve();
-async function optimisticWrite(container, mapName, patch, save, toast) {
+async function optimisticWrite(mapName, patch, save, toast) {
   const raw = store.raw;
   const map = (raw[mapName] = raw[mapName] || {});
   const before = {};
@@ -166,8 +167,8 @@ async function optimisticWrite(container, mapName, patch, save, toast) {
   };
   const rerender = () => {
     updateActivityBadge();
-    // The user may have moved to another tab while the save was in flight.
-    if (location.hash === "#cards") render(container);
+    // Only if Cards is still showing: the save may outlast the visit.
+    rerenderTab("cards");
   };
 
   apply(patch);
@@ -196,6 +197,7 @@ export function focusCard(bankId, last4) {
 
 export async function render(container) {
   if (!store.raw) await loadStore();
+  if (!container.isConnected) return; // the user left this tab while it loaded
   const all = deriveCards(store.raw);
   const cards = all.filter((c) => !c.closed);
   const closed = all.filter((c) => c.closed);
@@ -217,7 +219,7 @@ export async function render(container) {
     <div class="tab-head"><h1>Cards</h1></div>
     ${Object.keys(byBank).length ? Object.entries(byBank).map(([bank, list]) => `
       <div class="panel">
-        <h2>${bankLabel(bank)}</h2>
+        <h2>${esc(bankLabel(bank))}</h2>
         <div class="cards-col">${list.map(cardHtml).join("")}</div>
       </div>`).join("") : `<div class="empty">${closed.length ? "No open cards" : "No cards found"}</div>`}
     ${closedPanel}
@@ -248,7 +250,7 @@ export async function render(container) {
       e.stopPropagation();
       const paid = btn.dataset.paid === "1";
       const key = `${btn.dataset.stmt}:${btn.dataset.last4}`;
-      optimisticWrite(container, "paid_status",
+      optimisticWrite("paid_status",
         { [key]: paid ? undefined : { paid: true, paid_at: new Date().toISOString() } },
         () => setCardPaid({ statement_id: btn.dataset.stmt, last4: btn.dataset.last4, paid: !paid }),
         paid ? "Marked unpaid" : "Marked paid");
@@ -263,7 +265,7 @@ export async function render(container) {
       patch[`${btn.dataset.bank}:${btn.dataset.last4}:${ym}`] =
         nil ? { nil: true, marked_at: new Date().toISOString() } : undefined;
     }
-    optimisticWrite(container, "nil_statements", patch,
+    optimisticWrite("nil_statements", patch,
       () => setCardNil({ bank_id: btn.dataset.bank, last4: btn.dataset.last4, cycles, nil }),
       nil ? "Marked no-spend" : "No-spend removed");
   };
@@ -291,7 +293,7 @@ export async function render(container) {
           reason: (body.reason || "").trim().slice(0, 80) || null,
         }
       : undefined;
-    optimisticWrite(container, "card_status", { [key]: value },
+    optimisticWrite("card_status", { [key]: value },
       () => setCardStatus({ bank_id: btn.dataset.bank, last4: btn.dataset.last4, ...body }),
       toast);
   };

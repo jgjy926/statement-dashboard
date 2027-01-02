@@ -1,4 +1,4 @@
-// Chart.js builders (Chart is global, loaded via CDN <script> in index.html).
+// Chart.js builders (Chart is global, loaded by the vendor/ <script> in index.html).
 // Charts are container-sized and responsive (maintainAspectRatio:false).
 
 const PALETTE = [
@@ -10,8 +10,11 @@ const instances = {};
 
 function reset(key, canvas) {
   if (instances[key]) instances[key].destroy();
+  delete instances[key];
   const Chart = window.Chart;
-  return { Chart, ctx: canvas.getContext("2d") };
+  // Chart.js didn't load: say so in the chart's place, keep the rest of the tab.
+  if (!Chart) canvas.parentElement.innerHTML = `<div class="empty">Chart unavailable</div>`;
+  return { Chart };
 }
 
 // rows: flat transactions (already filtered). Donut of spend by category.
@@ -27,7 +30,7 @@ export function donutByCategory(canvas, rows) {
   const labels = Object.keys(totals).sort((a, b) => totals[b] - totals[a]);
   const data = labels.map((l) => Math.round(totals[l] * 100) / 100);
 
-  instances.donut = new Chart(canvas, {
+  if (Chart) instances.donut = new Chart(canvas, {
     type: "doughnut",
     data: {
       labels,
@@ -71,7 +74,7 @@ export function monthlyBars(canvas, rows, months = 6, color = "#34a853") {
     const [y, m] = k.split("-");
     return new Date(y, m - 1, 1).toLocaleDateString("en-GB", { month: "short", year: "2-digit" });
   });
-  instances.bars = new Chart(canvas, {
+  if (Chart) instances.bars = new Chart(canvas, {
     type: "bar",
     data: { labels, datasets: [{ data: keys.map((k) => Math.round(totals[k] * 100) / 100), backgroundColor: color, borderRadius: 6 }] },
     options: {
@@ -110,7 +113,7 @@ export function lineByMonth(canvas, rows, months = 6) {
     return new Date(y, m - 1, 1).toLocaleDateString("en-GB", { month: "short", year: "2-digit" });
   });
 
-  instances.line = new Chart(canvas, {
+  if (Chart) instances.line = new Chart(canvas, {
     type: "line",
     data: {
       labels,
@@ -151,7 +154,7 @@ export function instalmentTrend(canvas, s) {
   const fade = (hex, i) => (s.projected[i] ? hex + "55" : hex);
   const totals = s.keys.map((_, i) => s.inst[i] + s.bt[i]);
   const rm = (v) => "RM " + Number(v).toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  instances.inst = new Chart(canvas, {
+  if (Chart) instances.inst = new Chart(canvas, {
     type: "bar",
     data: {
       labels,

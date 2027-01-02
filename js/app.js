@@ -11,6 +11,8 @@ import * as cashback from "./cashback.js";
 import * as instalments from "./instalments.js";
 import * as settings from "./settings.js";
 import { initMobile } from "./mobile.js";
+import { getToken, setToken } from "./auth.js";
+import { esc } from "./util.js";
 
 /* ----------------------------------------------- §2 shared conventions */
 
@@ -41,17 +43,18 @@ export function formatMYR(amount) {
   })}`;
 }
 
+// Returns HTML-safe text (an unreadable date is shown as it came, escaped).
 export function formatDate(iso) {
   if (!iso) return "—";
   const d = new Date(iso);
-  if (isNaN(d)) return iso;
+  if (isNaN(d)) return esc(iso);
   return d.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
 }
 
 export function tagChip(tag) {
   if (!tag) return "";
   const color = TAG_COLORS[tag] || "#5f6368";
-  return `<span class="chip" style="--chip:${color}">${tag}</span>`;
+  return `<span class="chip" style="--chip:${color}">${esc(tag)}</span>`;
 }
 
 export function entryBadge(entryType) {
@@ -69,8 +72,16 @@ export const store = {
   config: null, // /config response
 };
 
+// Two loads can overlap (e.g. switching tabs during a slow first load). A reply
+// to an older request must not replace the data from a newer one.
+let loadSeq = 0;
+let appliedSeq = 0;
+
 export async function loadStore() {
+  const seq = ++loadSeq;
   const [raw, config] = await Promise.all([fetchData(), fetchConfig()]);
+  if (seq < appliedSeq) return store;
+  appliedSeq = seq;
   store.raw = raw;
   store.rows = flattenTransactions(raw);
   store.config = config;
@@ -131,29 +142,82 @@ const TABS = {
   settings: { mod: settings, label: "Settings" },
 };
 
+// The tab on screen and the element it renders into. Every visit gets a new
+// element, so a slow render for a tab the user has left writes to a detached
+// node instead of over the tab now showing (each tab checks isConnected).
 let currentTab = null;
+let currentHost = null;
+
+// Re-render `name` only if it is the tab on screen.
+export function rerenderTab(name) {
+  if (currentTab === name && currentHost?.isConnected) TABS[name].mod.render(currentHost);
+}
 
 function currentRoute() {
   const hash = (location.hash || "#overview").replace(/^#/, "");
   return TABS[hash] ? hash : "overview";
 }
 
+// Returns true once the tab has rendered, false if it could not.
 async function renderRoute() {
+  if (!getToken()) return showUnlock();
+  document.body.classList.remove("locked");
+
   const name = currentRoute();
+  const host = document.createElement("div");
   currentTab = name;
-  const main = document.getElementById("view");
+  currentHost = host;
+  document.getElementById("view").replaceChildren(host);
 
   // Highlight active nav button.
   document.querySelectorAll(".nav-btn").forEach((b) => {
     b.classList.toggle("active", b.dataset.tab === name);
   });
 
-  main.innerHTML = skeleton(6);
+  host.innerHTML = skeleton(6);
   try {
-    await TABS[name].mod.render(main);
+    await TABS[name].mod.render(host);
+    return true;
   } catch (err) {
-    main.innerHTML = `<div class="empty">Could not load this tab.<br><small>${err.message}</small></div>`;
+    if (!host.isConnected) return false; // the user has moved on
+    if (err.status === 401 || err.status === 403) return showUnlock("That access code was not accepted.");
+    host.innerHTML = `<div class="empty">Could not load this tab.<br><small>${esc(err.message)}</small>
+      <div class="empty-actions">
+        <button class="ghost-btn" data-act="retry">Try again</button>
+        <button class="ghost-btn" data-act="code">Change access code</button>
+      </div></div>`;
+    host.querySelector('[data-act="retry"]').addEventListener("click", renderRoute);
+    host.querySelector('[data-act="code"]').addEventListener("click", () => showUnlock());
+    return false;
   }
+}
+
+// Ask for the Worker access code: on first use of a device, when the Worker
+// refuses the saved one, or from Settings. Always returns false (no tab shown).
+export function showUnlock(message = "") {
+  currentTab = null;
+  currentHost = null;
+  document.body.classList.add("locked");
+  closeSheet();
+  const form = document.createElement("form");
+  form.className = "form unlock";
+  form.innerHTML = `
+    <h1>Statement Dashboard</h1>
+    <label>Access code<input id="unlock-code" type="password" autocomplete="current-password" required></label>
+    ${message ? `<div class="unlock-error" role="alert">${esc(message)}</div>` : ""}
+    <div class="field-hint">Saved on this device only. You won't be asked again here unless the code changes.</div>
+    <button type="submit" class="primary-btn">Open dashboard</button>`;
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const code = form.querySelector("#unlock-code").value.trim();
+    if (!code) return;
+    setToken(code);
+    store.raw = null;
+    renderRoute();
+  });
+  document.getElementById("view").replaceChildren(form);
+  form.querySelector("#unlock-code").focus();
+  return false;
 }
 
 // Pull-to-refresh: drag down at scrollTop===0 to reload the current tab.
@@ -179,8 +243,7 @@ function wirePullToRefresh() {
     startY = null;
     if (dy > 90) {
       store.raw = null; // force reload
-      await renderRoute();
-      showToast("Refreshed");
+      if (await renderRoute()) showToast("Refreshed");
     }
   });
 }

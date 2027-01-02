@@ -6,6 +6,7 @@
 import { store, loadStore, showToast } from "./app.js";
 import { fetchMerchants, saveMerchantRule, deleteMerchantRule } from "./api.js";
 import { LLM_BRIDGE } from "./config.js";
+import { esc } from "./util.js";
 
 const BASE_CATEGORIES = [
   "Food & Beverage", "Transport", "Shopping", "Travel", "Entertainment",
@@ -53,7 +54,7 @@ function tagOptions(selected) {
     ...(store.config?.tags?.custom || []),
   ];
   return [`<option value="">— leave unchanged —</option>`]
-    .concat(tags.map((t) => `<option value="${t}" ${t === selected ? "selected" : ""}>${t}</option>`))
+    .concat(tags.map((t) => `<option value="${esc(t)}" ${t === selected ? "selected" : ""}>${esc(t)}</option>`))
     .join("");
 }
 
@@ -75,7 +76,9 @@ function allCategories(rules) {
 
 export async function render(container) {
   if (!store.raw) await loadStore();
+  if (!container.isConnected) return; // the user left this tab while it loaded
   if (!cache) cache = await fetchMerchants();
+  if (!container.isConnected) return;
   const rules = (cache.merchants || []).map((r) => ({
     type: "rule", keyword: r.keyword, name: r.merchant_name || "",
     category: r.category || "", times_matched: r.times_matched ?? 0,
@@ -92,16 +95,16 @@ export async function render(container) {
         <select id="merch-select">
           <option value="">— choose —</option>
           <optgroup label="Needs cleanup (${sugg.length})">
-            ${sugg.map((s, i) => `<option value="${i}">${s.keyword} · ${s.count} txn</option>`).join("")}
+            ${sugg.map((s, i) => `<option value="${i}">${esc(s.keyword)} · ${s.count} txn</option>`).join("")}
           </optgroup>
           <optgroup label="Existing rules (${rules.length})">
-            ${rules.map((r, i) => `<option value="${sugg.length + i}">${r.name || r.keyword}</option>`).join("")}
+            ${rules.map((r, i) => `<option value="${sugg.length + i}">${esc(r.name || r.keyword)}</option>`).join("")}
           </optgroup>
         </select>
       </label>
       <div id="merch-editor" class="merch-editor hidden"></div>
     </div>
-    <datalist id="cat-list">${cats.map((c) => `<option value="${c}">`).join("")}</datalist>
+    <datalist id="cat-list">${cats.map((c) => `<option value="${esc(c)}">`).join("")}</datalist>
   `;
 
   document.getElementById("merch-select").addEventListener("change", (e) => {
@@ -116,13 +119,13 @@ function renderEditor(item, container) {
   ed.classList.remove("hidden");
   ed.innerHTML = `
     ${item.type === "sugg"
-      ? `<div class="rule-sample">${item.sample} <span class="match-count">${item.count} match${item.count === 1 ? "" : "es"}</span></div>`
-      : `<div class="rule-sample"><b>${item.name || item.keyword}</b> <span class="match-count">${item.times_matched} matched</span></div>`}
-    <label>Keyword<input class="r-kw" value="${escapeAttr(item.keyword)}" ${item.type === "rule" ? "readonly" : ""}></label>
-    <label>Clean name<input class="r-name" value="${escapeAttr(item.name)}"></label>
+      ? `<div class="rule-sample">${esc(item.sample)} <span class="match-count">${item.count} match${item.count === 1 ? "" : "es"}</span></div>`
+      : `<div class="rule-sample"><b>${esc(item.name || item.keyword)}</b> <span class="match-count">${esc(item.times_matched)} matched</span></div>`}
+    <label>Keyword<input class="r-kw" value="${esc(item.keyword)}" ${item.type === "rule" ? "readonly" : ""}></label>
+    <label>Clean name<input class="r-name" value="${esc(item.name)}"></label>
     <label>Category
       <div class="cat-row">
-        <input class="r-cat" list="cat-list" value="${escapeAttr(item.category)}" placeholder="pick or type a new one">
+        <input class="r-cat" list="cat-list" value="${esc(item.category)}" placeholder="pick or type a new one">
         <button class="ghost-btn r-llm" title="Look up a saved rule (local bridge)">🔎 Suggest</button>
       </div>
     </label>
@@ -186,18 +189,16 @@ async function saveRule(ed, container) {
 
 async function removeRule(ed, container) {
   const keyword = ed.querySelector(".r-kw").value.trim();
+  if (!window.confirm(`Delete the rule for "${keyword}"?`)) return;
   const btn = ed.querySelector(".r-del");
   btn.disabled = true;
   try {
     await deleteMerchantRule(keyword);
-    cache = null;
+    cache = null; store.raw = null;
+    await loadStore();
     showToast("Rule deleted");
     render(container);
   } catch {
     btn.disabled = false;
   }
-}
-
-function escapeAttr(s) {
-  return String(s == null ? "" : s).replace(/"/g, "&quot;");
 }

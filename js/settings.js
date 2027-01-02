@@ -1,9 +1,11 @@
 // Settings tab: data status, manual refresh, connection + LLM bridge health.
-import { store, loadStore, showToast, formatDate } from "./app.js";
+import { store, loadStore, showToast, formatDate, showUnlock } from "./app.js";
+import { clearToken } from "./auth.js";
 import { API_BASE, LLM_BRIDGE } from "./config.js";
 
 export async function render(container) {
   if (!store.raw) await loadStore();
+  if (!container.isConnected) return; // the user left this tab while it loaded
   const meta = store.raw?.meta || {};
   const rules = store.config?.tags?.learned?.length || 0;
 
@@ -19,6 +21,11 @@ export async function render(container) {
       <button id="refresh-btn" class="primary-btn">Refresh from server</button>
     </div>
     <div class="panel">
+      <h2>Access</h2>
+      <p class="hint">The access code is saved on this device. Remove it if you lend, sell or share the device.</p>
+      <button id="lock-btn" class="ghost-btn">Remove access code</button>
+    </div>
+    <div class="panel">
       <h2>Connection</h2>
       <div class="kv"><span>API</span><b class="mono">${API_BASE}</b></div>
       <div class="kv"><span>LLM bridge</span><b id="bridge-status">checking…</b></div>
@@ -29,10 +36,21 @@ export async function render(container) {
 
   document.getElementById("refresh-btn").addEventListener("click", async (e) => {
     e.target.disabled = true; e.target.textContent = "Refreshing…";
-    store.raw = null;
-    await loadStore();
+    try {
+      await loadStore(); // keeps the current data if this fails
+    } catch { // the API helper already showed why
+      e.target.disabled = false; e.target.textContent = "Refresh from server";
+      return;
+    }
     showToast("Data refreshed");
     render(container);
+  });
+
+  document.getElementById("lock-btn").addEventListener("click", () => {
+    clearToken();
+    store.raw = null;
+    store.rows = [];
+    showUnlock();
   });
 
   // Probe the local bridge without blocking render.

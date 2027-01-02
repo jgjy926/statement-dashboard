@@ -8,6 +8,7 @@
 import { store, loadStore } from "./app.js";
 import { deriveCards } from "./api.js";
 import { watchParts, monthYear, focusCard } from "./cards.js";
+import { esc } from "./util.js";
 
 const WATCH_ORDER = { overdue: 0, awaiting: 1, dormant: 2 };
 const STATUS = {
@@ -87,20 +88,20 @@ function parsedAt(e) {
 
 function logRow(e) {
   const st = STATUS[e.status] || { icon: "•", label: e.status };
-  const warn = e.warning_count ? `<span class="act-warn">⚠ ${e.warning_count}</span>` : "";
+  const warn = e.warning_count ? `<span class="act-warn">⚠ ${esc(e.warning_count)}</span>` : "";
   const details = [
     e.error ? `<div class="act-err">${esc(e.error)}</div>` : "",
     (e.warnings || []).length ? `<ul class="act-warnings">${e.warnings.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>` : "",
     `<div class="act-file">${esc(e.source_file || "")}${e.template_id ? ` · ${esc(e.template_id)}` : ""}${e.backfilled ? " · from history" : ""}</div>`,
   ].join("");
-  return `<details class="act-row ${e.status}">
+  return `<details class="act-row ${esc(e.status)}">
     <summary>
-      <span class="act-pill ${e.status}" title="${st.label}">${st.icon} ${st.label}</span>
+      <span class="act-pill ${esc(e.status)}" title="${esc(st.label)}">${st.icon} ${esc(st.label)}</span>
       <span class="act-main">
         <span class="act-title">${esc(entryTitle(e))}</span>
         <span class="act-sub">${esc(entrySub(e))}</span>
       </span>
-      <span class="act-side">${warn}<span class="act-when">${parsedAt(e)}</span></span>
+      <span class="act-side">${warn}<span class="act-when">${esc(parsedAt(e))}</span></span>
     </summary>
     <div class="act-detail">${details}</div>
   </details>`;
@@ -116,10 +117,10 @@ function attentionPanel(raw) {
   }
   const cardRows = cards.map((c) => {
     const p = watchParts(c.stmt_watch);
-    return `<button class="attn-row ${c.stmt_watch.status}" data-bank="${c.bank_id}" data-last4="${c.last4}">
+    return `<button class="attn-row ${c.stmt_watch.status}" data-bank="${esc(c.bank_id)}" data-last4="${esc(c.last4)}">
       <span class="attn-ico">${p.icon}</span>
       <span class="attn-main">
-        <span class="attn-card">${esc(bankName(c.bank_id))} •••• ${c.last4}</span>
+        <span class="attn-card">${esc(bankName(c.bank_id))} •••• ${esc(c.last4)}</span>
         <span class="attn-detail">${p.headline} · ${p.sub}${c.suggest_close ? " · looks finished, close it?" : ""}</span>
       </span>
       <span class="attn-go">›</span>
@@ -129,7 +130,7 @@ function attentionPanel(raw) {
       <span class="attn-ico">✕</span>
       <span class="attn-main">
         <span class="attn-card">Parse failed · ${esc(entryTitle(e))}</span>
-        <span class="attn-detail">${esc(e.error || "unknown error")} · ${parsedAt(e)}</span>
+        <span class="attn-detail">${esc(e.error || "unknown error")} · ${esc(parsedAt(e))}</span>
       </span>
     </div>`).join("");
   return `<div class="panel attn-panel">
@@ -161,7 +162,7 @@ function logPanel(raw) {
       <div class="seg">${seg}</div>
       <select id="act-bank">
         <option value="">All banks</option>
-        ${banks.map((b) => `<option value="${b}" ${bankFilter === b ? "selected" : ""}>${esc(bankName(b))}</option>`).join("")}
+        ${banks.map((b) => `<option value="${esc(b)}" ${bankFilter === b ? "selected" : ""}>${esc(bankName(b))}</option>`).join("")}
       </select>
     </div>
     ${rows.length ? rows.map(logRow).join("") : `<div class="empty">Nothing matches this filter</div>`}
@@ -170,6 +171,7 @@ function logPanel(raw) {
 
 export async function render(container) {
   if (!store.raw) await loadStore();
+  if (!container.isConnected) return; // the user left this tab while it loaded
   const raw = store.raw;
   container.innerHTML = `
     <div class="tab-head"><h1>Activity</h1></div>
@@ -190,8 +192,4 @@ export async function render(container) {
     bankFilter = e.target.value;
     render(container);
   });
-}
-
-function esc(s) {
-  return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
 }

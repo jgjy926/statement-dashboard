@@ -37,12 +37,19 @@ git push -u origin main
 
 `js/config.js`:
 - `API_BASE` — the Worker URL (no trailing slash).
-- `AUTH_SECRET` — bearer token the Worker expects. **Public once deployed**
-  (anyone can read it in the browser) — treat as obfuscation, not a real
-  secret. See the Worker's README for hardening options (Cloudflare Access).
 - `LLM_BRIDGE` — local Python bridge URL for the Merchants tab's 🤖 Suggest
   button. Only works when the dashboard is opened on the same PC running
   `python llm_bridge.py`; ignored elsewhere.
+
+### Access code
+
+The Worker's access code is **not** in this repo, and must never be: the repo and the
+published site are public. The dashboard asks for it once per device and keeps it in that
+browser's storage (`js/auth.js`). Settings → **Remove access code** forgets it.
+
+To change the code, set a new value on the Worker. Each device then asks for it again.
+The code that was in `js/config.js` until January 2027 is still in the git history, so the
+Worker must not accept it any more.
 
 ## Tabs
 
@@ -53,7 +60,7 @@ Settings.
 
 `mobile/` wraps the **same** `index.html` + `app.css` + `js/` in a Capacitor WebView
 (same approach as the cashback_sspn app). `mobile/scripts/build-www.mjs` copies them into
-`mobile/www`, vendors Chart.js (boots offline), and leaves out two things the phone can't use:
+`mobile/www`, with Chart.js from `vendor/`, and leaves out two things the phone can't use:
 
 - the **Merchants** tab (merchant clean-up runs through the local enrichment flow on the PC);
 - the **local LLM bridge** (`LLM_BRIDGE`, its Settings rows and health probe).
