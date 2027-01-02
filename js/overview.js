@@ -2,7 +2,8 @@
 import { store, loadStore, formatMYR, formatDate, skeleton } from "./app.js";
 import { deriveCards } from "./api.js";
 import { donutByCategory, lineByMonth } from "./charts.js";
-import { esc, todayIso } from "./util.js";
+import { nonPurchaseSpend } from "./filters.js";
+import { esc, todayIso, emptyHtml } from "./util.js";
 
 let range = "this"; // this | last | 3m | custom
 let customFrom = "";
@@ -32,6 +33,24 @@ function inRange(t, from, to) {
   return d >= from && d <= to;
 }
 
+// The empty state for a period with no spend, with the ways to a wider one.
+function noSpendHtml() {
+  if (!store.rows.some((t) => Number(t.amount) < 0)) {
+    return emptyHtml("No spend recorded yet", "It shows up here once a statement is read or you add a transaction.");
+  }
+  let title = "No spend in this period";
+  if (range === "custom") {
+    const from = customFrom && formatDate(customFrom), to = customTo && formatDate(customTo);
+    if (from && to) title = `No spend from ${from} to ${to}`;
+    else if (from) title = `No spend since ${from}`;
+    else if (to) title = `No spend up to ${to}`;
+  }
+  const actions = [];
+  if (range !== "3m") actions.push(["3m", "Show last 3 months"]);
+  actions.push(["all", "Show all dates"]);
+  return emptyHtml(title, "", actions);
+}
+
 export async function render(container) {
   if (!store.raw) await loadStore();
   if (!container.isConnected) return; // the user left this tab while it loaded
@@ -40,6 +59,8 @@ export async function render(container) {
 
   const spend = rows.filter((t) => Number(t.amount) < 0)
     .reduce((s, t) => s + Math.abs(Number(t.amount)), 0);
+
+  const extras = nonPurchaseSpend(rows);
 
   // Closed cards (e.g. an ended balance transfer) owe nothing and expect no
   // more statements, so they drop out of both figures below.
@@ -74,7 +95,8 @@ export async function render(container) {
     </div>
 
     <div class="cards-grid">
-      <div class="stat-card"><div class="stat-lbl">Total spend</div><div class="stat-val">${formatMYR(-spend)}</div></div>
+      <div class="stat-card"><div class="stat-lbl">Total spend</div><div class="stat-val">${formatMYR(-spend)}</div>${
+        extras ? `<div class="stat-note">Includes ${formatMYR(extras.total)} in ${extras.label}</div>` : ""}</div>
       <div class="stat-card"><div class="stat-lbl">Outstanding due</div><div class="stat-val">${formatMYR(outstanding)}</div></div>
       <div class="stat-card"><div class="stat-lbl">Next due date</div><div class="stat-val sm">${
         nextDue ? `${formatDate(nextDue.due_date)}<br><small>${formatMYR(nextDue.due_amount)}</small>` : "—"
@@ -96,8 +118,18 @@ export async function render(container) {
     </div>
   `;
 
-  const had = donutByCategory(document.getElementById("donut"), rows);
-  if (!had) document.getElementById("donut-empty").innerHTML = `<div class="empty">No spend in this period</div>`;
+  const donut = document.getElementById("donut");
+  const donutBox = donut.parentElement;
+  if (!donutByCategory(donut, rows)) {
+    donutBox.classList.add("hidden"); // an empty ring would push the message down
+    const empty = document.getElementById("donut-empty");
+    empty.innerHTML = noSpendHtml();
+    empty.querySelector('[data-act="3m"]')?.addEventListener("click", () => { range = "3m"; render(container); });
+    empty.querySelector('[data-act="all"]')?.addEventListener("click", () => {
+      range = "custom"; customFrom = ""; customTo = "";
+      render(container);
+    });
+  }
   lineByMonth(document.getElementById("line"), store.rows, 6);
 
   // Date filter wiring — re-render on change.

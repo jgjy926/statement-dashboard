@@ -89,43 +89,114 @@ export async function loadStore() {
   return store;
 }
 
-// Every card that has transactions, for a card dropdown: [{ id: last4, label }],
-// labelled "Card name ••1234" and sorted by label. A card without a name shows
-// its bank instead. Two banks can share the same last four digits; those cards
-// share one entry, which names both.
+// "Bank Card name", leaving the bank out when the card's own name already says
+// it ("MAYBANK SHOPEE VISA", or "AFFIN CASH BACK" from Affin Bank). Whichever
+// part is missing is skipped. Plain text.
+function bankAndCard(bankId, name) {
+  const bank = store.config?.banks?.[bankId]?.bank_name || bankId || "";
+  if (!name) return bank;
+  const core = bank.replace(/\s+bank$/i, "").toLowerCase();
+  return !core || ` ${name.toLowerCase()} `.includes(` ${core} `) ? name : `${bank} ${name}`;
+}
+
+// Every card that has transactions, for a card dropdown or filter chip:
+// [{ id: last4, label }], labelled "Bank Card name ••1234" and sorted by label.
+// The name comes from the card's statements, else from its transactions (their
+// digits may match no card listed on a statement); with neither, the bank alone
+// is shown, never bare digits. Two banks can share the same last four digits;
+// those cards share one entry, which names both.
 export function cardOptions() {
-  const cards = deriveCards(store.raw);
-  const bankName = (id) => store.config?.banks?.[id]?.bank_name || id;
-  const last4s = [...new Set(store.rows.map((t) => t.card?.last4).filter(Boolean))];
-  return last4s
-    .map((last4) => {
-      const names = cards
-        .filter((c) => c.last4 === last4)
-        .map((c) => (c.name && c.name !== last4 ? c.name : bankName(c.bank_id)))
-        .filter(Boolean);
-      return { id: last4, label: `${[...new Set(names)].join(" / ")} ••${last4}`.trim() };
+  const names = new Map(deriveCards(store.raw).map((c) => [`${c.bank_id}:${c.last4}`, c.name]));
+  const byLast4 = new Map(); // last4 -> Map(bank_id -> name)
+  for (const t of store.rows) {
+    const last4 = t.card?.last4;
+    if (!last4) continue;
+    if (!byLast4.has(last4)) byLast4.set(last4, new Map());
+    const banks = byLast4.get(last4);
+    if (banks.get(t.bank_id)) continue;
+    const name = [names.get(`${t.bank_id}:${last4}`), t.card.name].find((n) => n && n !== last4);
+    banks.set(t.bank_id, name || "");
+  }
+  return [...byLast4]
+    .map(([last4, banks]) => {
+      const cards = [...banks].map(([bankId, name]) => bankAndCard(bankId, name)).filter(Boolean);
+      return { id: last4, label: `${[...new Set(cards)].join(" / ") || "Card"} ••${last4}` };
     })
     .sort((a, b) => a.label.localeCompare(b.label));
 }
 
-// Count of awaiting statements + unresolved parse failures on the Activity tab.
+// Take a deleted transaction out of the loaded data, without downloading
+// everything again.
+export function dropTransaction(id) {
+  if (!store.raw) return; // a refresh is already fetching the new state
+  for (const stmt of store.raw.statements || []) {
+    if (stmt.transactions) stmt.transactions = stmt.transactions.filter((t) => t.id !== id);
+  }
+  store.rows = flattenTransactions(store.raw);
+}
+
+// Count of awaiting statements + unresolved parse failures. Activity lives in
+// the More menu, so the count shows on More, and on Activity once it is open.
 export function updateActivityBadge() {
-  const ico = document.querySelector('.nav-btn[data-tab="activity"] .nav-ico');
-  if (!ico) return;
   const n = activity.attentionCount(store.raw);
-  ico.dataset.badge = n ? String(n) : "";
+  document.querySelectorAll('#more-btn .nav-ico, .more-item[data-tab="activity"] .nav-ico')
+    .forEach((ico) => (ico.dataset.badge = n ? String(n) : ""));
+  document.getElementById("more-btn")?.setAttribute("aria-label",
+    n ? `More, ${n} item${n === 1 ? "" : "s"} need attention in Activity` : "More");
 }
 
 /* ----------------------------------------------- shared components */
 
-let toastTimer = null;
-export function showToast(message, variant = "success") {
-  const host = document.getElementById("toast");
-  if (!host) return;
-  host.textContent = message;
-  host.className = `toast show ${variant}`;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (host.className = "toast"), 3200);
+const TOAST_MS = { success: 3200, info: 6000, error: 8000 };
+let toasts = []; // on screen now, oldest first
+
+// Show a message at the bottom of the screen. It replaces the previous one,
+// except that an error is never replaced: it stays for 8 seconds or until it is
+// dismissed, so a failed save can't be hidden by the next message.
+// `action` = { label, run } adds a button. `sticky` keeps the toast until
+// close() is called. Returns { open, close() }.
+export function showToast(message, variant = "success", { action, sticky = false } = {}) {
+  const isError = variant === "error";
+  for (const t of toasts) {
+    if (isError ? t.message === message : t.variant !== "error") t.close();
+  }
+
+  const el = document.createElement("div");
+  el.className = `toast ${variant}`;
+  el.setAttribute("role", isError ? "alert" : "status");
+  const text = document.createElement("span");
+  text.textContent = message;
+  el.append(text);
+
+  let timer = null;
+  const toast = {
+    message, variant, open: true,
+    close() {
+      if (!toast.open) return;
+      toast.open = false;
+      clearTimeout(timer);
+      toasts = toasts.filter((t) => t !== toast);
+      el.classList.remove("show");
+      setTimeout(() => el.remove(), 250);
+    },
+  };
+  const addButton = (label, name, onClick) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = label;
+    b.setAttribute("aria-label", name);
+    b.addEventListener("click", () => { toast.close(); onClick?.(); });
+    el.append(b);
+  };
+  if (action) addButton(action.label, `${action.label}: ${message}`, action.run);
+  if (isError) addButton("✕", "Dismiss message");
+
+  toasts.push(toast);
+  document.getElementById("toasts").append(el);
+  el.offsetHeight; // lay out once so the slide-in runs
+  el.classList.add("show");
+  if (!sticky) timer = setTimeout(toast.close, TOAST_MS[variant]);
+  return toast;
 }
 
 export function skeleton(lines = 5) {
@@ -152,14 +223,21 @@ export function closeSheet() {
 const TABS = {
   overview: { mod: overview, label: "Overview" },
   cards: { mod: cards, label: "Cards" },
-  activity: { mod: activity, label: "Activity" },
   transactions: { mod: transactions, label: "Transactions" },
   add: { mod: entry, label: "Add" },
-  merchants: { mod: merchants, label: "Merchants" },
+  activity: { mod: activity, label: "Activity" },
   cashback: { mod: cashback, label: "Cash Back" },
   instalments: { mod: instalments, label: "Instalments" },
+  merchants: { mod: merchants, label: "Merchants" },
   settings: { mod: settings, label: "Settings" },
 };
+const ICONS = {
+  overview: "📊", cards: "💳", activity: "🔔", transactions: "📋", add: "➕",
+  merchants: "🏷️", cashback: "💰", instalments: "📅", settings: "⚙️",
+};
+// Tabs with their own button in the bottom bar. Every other tab, in the order
+// above, goes in the More menu.
+const PRIMARY_TABS = ["overview", "cards", "transactions", "add"];
 
 // The tab on screen and the element it renders into. Every visit gets a new
 // element, so a slow render for a tab the user has left writes to a detached
@@ -188,9 +266,12 @@ async function renderRoute() {
   currentHost = host;
   document.getElementById("view").replaceChildren(host);
 
-  // Highlight active nav button.
+  // Highlight the tab's own button, or More for a tab inside that menu.
   document.querySelectorAll(".nav-btn").forEach((b) => {
-    b.classList.toggle("active", b.dataset.tab === name);
+    const on = b.id === "more-btn" ? !PRIMARY_TABS.includes(name) : b.dataset.tab === name;
+    b.classList.toggle("active", on);
+    if (on) b.setAttribute("aria-current", b.id === "more-btn" ? "true" : "page");
+    else b.removeAttribute("aria-current");
   });
 
   host.innerHTML = skeleton(6);
@@ -239,6 +320,29 @@ export function showUnlock(message = "") {
   return false;
 }
 
+function tabLink(name, cls) {
+  return `<a class="${cls}" data-tab="${name}" href="#${name}"><span class="nav-ico">${ICONS[name]}</span><span class="nav-lbl">${TABS[name].label}</span></a>`;
+}
+
+// The More menu: the tabs without a button of their own, as plain #tab links in
+// the shared bottom sheet (so Android's Back button closes it too).
+function openMore() {
+  const node = document.createElement("nav");
+  node.className = "sheet-content more-menu";
+  node.setAttribute("aria-label", "More tabs");
+  node.innerHTML = `
+    <div class="sheet-head"><h2>More</h2><button type="button" class="icon-btn" aria-label="Close menu">✕</button></div>
+    ${Object.keys(TABS).filter((k) => !PRIMARY_TABS.includes(k)).map((k) => tabLink(k, "more-item")).join("")}`;
+  const current = node.querySelector(`[data-tab="${currentTab}"]`);
+  current?.classList.add("active");
+  current?.setAttribute("aria-current", "page");
+  node.querySelector(".icon-btn").addEventListener("click", closeSheet);
+  // Tapping the tab already open changes no hash, so close from here as well.
+  node.querySelectorAll(".more-item").forEach((a) => a.addEventListener("click", closeSheet));
+  openSheet(node);
+  updateActivityBadge();
+}
+
 // Pull-to-refresh: drag down at scrollTop===0 to reload the current tab.
 function wirePullToRefresh() {
   const view = document.getElementById("view");
@@ -269,19 +373,16 @@ function wirePullToRefresh() {
 
 function init() {
   // Build nav.
-  const nav = document.getElementById("nav");
-  const icons = {
-    overview: "📊", cards: "💳", activity: "🔔", transactions: "📋", add: "➕",
-    merchants: "🏷️", cashback: "💰", instalments: "📅", settings: "⚙️",
-  };
-  nav.innerHTML = Object.entries(TABS)
-    .map(([k, t]) =>
-      `<a class="nav-btn" data-tab="${k}" href="#${k}"><span class="nav-ico">${icons[k]}</span><span class="nav-lbl">${t.label}</span></a>`
-    )
-    .join("");
+  document.getElementById("nav").innerHTML = `
+    ${PRIMARY_TABS.map((k) => tabLink(k, "nav-btn")).join("")}
+    <button type="button" id="more-btn" class="nav-btn" aria-label="More" aria-haspopup="dialog"><span class="nav-ico">☰</span><span class="nav-lbl">More</span></button>`;
+  document.getElementById("more-btn").addEventListener("click", openMore);
 
   document.getElementById("sheet-overlay").addEventListener("click", closeSheet);
-  window.addEventListener("hashchange", renderRoute);
+  window.addEventListener("hashchange", () => {
+    closeSheet(); // a panel belongs to the tab it was opened from
+    renderRoute();
+  });
   wirePullToRefresh();
   initMobile(() => { store.raw = null; renderRoute(); });
   renderRoute();

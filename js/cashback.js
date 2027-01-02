@@ -2,7 +2,8 @@
 // (clickable to filter) · transaction list. Period filter by year / month.
 import { store, loadStore, formatMYR, formatDate, skeleton } from "./app.js";
 import { monthlyBars } from "./charts.js";
-import { esc } from "./util.js";
+import { nonPurchaseSpend } from "./filters.js";
+import { esc, emptyHtml } from "./util.js";
 
 let year = "";       // "" = all years
 let month = "";      // "" = all months ("01".."12")
@@ -28,10 +29,10 @@ export async function render(container) {
   const monthsSpan = new Set(cb.map((t) => (t.posting_date || t.transaction_date || "").slice(0, 7))).size || 1;
   const monthlyAvg = total / monthsSpan;
   // Effective rate = cash back ÷ spend in the same period.
-  const spend = store.rows
-    .filter((t) => Number(t.amount) < 0 && inPeriod(t))
-    .reduce((s, t) => s + Math.abs(Number(t.amount)), 0);
+  const spendRows = store.rows.filter((t) => Number(t.amount) < 0 && inPeriod(t));
+  const spend = spendRows.reduce((s, t) => s + Math.abs(Number(t.amount)), 0);
   const rate = spend ? (total / spend) * 100 : 0;
+  const extras = nonPurchaseSpend(spendRows);
 
   // By bank → card
   const byBank = {};
@@ -65,7 +66,8 @@ export async function render(container) {
       <div class="cards-grid">
         <div class="stat-card"><div class="stat-lbl">Total earned</div><div class="stat-val">${formatMYR(total)}</div></div>
         <div class="stat-card"><div class="stat-lbl">Monthly avg</div><div class="stat-val">${formatMYR(monthlyAvg)}</div></div>
-        <div class="stat-card"><div class="stat-lbl">Effective rate</div><div class="stat-val">${rate.toFixed(2)}%</div></div>
+        <div class="stat-card"><div class="stat-lbl">Effective rate</div><div class="stat-val">${rate.toFixed(2)}%</div>${
+          extras ? `<div class="stat-note">Spend includes ${formatMYR(extras.total)} in ${extras.label}</div>` : ""}</div>
         <div class="stat-card"><div class="stat-lbl">Top card</div><div class="stat-val sm">${bestCard ? `••${esc(bestCard.l4)}<br><small>${formatMYR(bestCard.total)}</small>` : "—"}</div></div>
       </div>
     </div>
@@ -79,33 +81,37 @@ export async function render(container) {
       <div class="chart-box"><canvas id="cb-bars"></canvas></div>
     </div>
 
-    <div class="panel">
+    ${cb.length ? `<div class="panel">
       <h2>By bank &amp; card</h2>
       <p class="hint">Tap a card to filter the list below.</p>
-      ${Object.keys(byBank).length ? Object.entries(byBank).map(([bank, b]) => `
+      ${Object.entries(byBank).map(([bank, b]) => `
         <div class="cb-bank">
           <div class="cb-bank-head"><b>${esc(store.config?.banks?.[bank]?.bank_name || bank)}</b><span>${formatMYR(b.total)}</span></div>
           ${Object.entries(b.cards).map(([l4, c]) => `
             <div class="cb-card-row ${selectedCard === l4 ? "sel" : ""}" data-last4="${esc(l4)}">
               <span>${esc(c.name || "Card")} ••${esc(l4)}</span><b>${formatMYR(c.total)}</b>
             </div>`).join("")}
-        </div>`).join("") : `<div class="empty">No cash back in this period</div>`}
+        </div>`).join("")}
     </div>
 
     <div class="panel">
       <h2>Transactions ${selectedCard ? `<span class="count-pill">••${esc(selectedCard)}</span>` : ""}</h2>
       <ul class="list">
-        ${list.length ? list.map((t) => `
+        ${list.map((t) => `
           <li class="list-row">
             <div><strong>${esc(t.merchant || t.description)}</strong><div class="txn-sub">${formatDate(t.posting_date || t.transaction_date)} · ••${esc(t.card?.last4 || "—")}</div></div>
             <div class="right txn-amt pos">${formatMYR(t.amount)}</div>
-          </li>`).join("") : `<li class="empty">No cash back transactions</li>`}
+          </li>`).join("")}
       </ul>
-    </div>
+    </div>` : `<div class="panel">${noCashBackHtml()}</div>`}
   `;
 
   monthlyBars(document.getElementById("cb-bars"), allCB, trendWin, "#34a853");
 
+  container.querySelector('[data-act="all-periods"]')?.addEventListener("click", () => {
+    year = ""; month = ""; selectedCard = null;
+    render(container);
+  });
   document.getElementById("cb-year").addEventListener("change", (e) => { year = e.target.value; selectedCard = null; render(container); });
   document.getElementById("cb-month").addEventListener("change", (e) => { month = e.target.value; selectedCard = null; render(container); });
   container.querySelectorAll("#cb-trend button").forEach((b) =>
@@ -117,10 +123,21 @@ export async function render(container) {
     }));
 }
 
+const monthName = (i) => new Date(2000, i, 1).toLocaleDateString("en-GB", { month: "long" });
+
+// Shown in place of both lists when the chosen period has no cash back.
+function noCashBackHtml() {
+  if (!year && !month) {
+    return emptyHtml("No cash back yet", "Transactions tagged Cash Back show up here.");
+  }
+  const period = [month && monthName(Number(month) - 1), year].filter(Boolean).join(" ");
+  return emptyHtml(`No cash back in ${period}`, "", [["all-periods", "Show all periods"]]);
+}
+
 function monthOptions(sel) {
   return Array.from({ length: 12 }, (_, i) => {
     const m = String(i + 1).padStart(2, "0");
-    const name = new Date(2000, i, 1).toLocaleDateString("en-GB", { month: "long" });
+    const name = monthName(i);
     return `<option value="${m}" ${m === sel ? "selected" : ""}>${name}</option>`;
   }).join("");
 }

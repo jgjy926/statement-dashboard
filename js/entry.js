@@ -1,16 +1,7 @@
 // Manual Entry tab: add a transaction → POST /entry.
 import { store, loadStore, showToast } from "./app.js";
 import { postManualEntry, deriveCards } from "./api.js";
-import { esc, todayIso } from "./util.js";
-
-// Credit tags store a positive amount; everything else is spend (negative).
-// Matches the parser's convention (see transaction_parser.py).
-const CREDIT_TAGS = new Set(["Cash Back", "Payment", "Refund"]);
-
-function signedAmount(tag, magnitude) {
-  const m = Math.abs(Number(magnitude) || 0);
-  return CREDIT_TAGS.has(tag) ? m : -m;
-}
+import { esc, todayIso, signedAmount } from "./util.js";
 
 export async function render(container) {
   if (!store.raw) await loadStore();

@@ -37,6 +37,24 @@ export function applyFilters(rows, c = {}) {
   });
 }
 
+// The part of "spend" that isn't buying something: balance transfers and fees.
+// They stay in the totals (OV-2, CB-3); this only lets a tab say how much they
+// are. Returns null when there are none, else { total, label }.
+const NON_PURCHASE = [["Balance Transfer", "balance transfers"], ["Fees", "fees"]];
+export function nonPurchaseSpend(rows) {
+  let total = 0;
+  const found = new Set();
+  for (const t of rows) {
+    const amt = Number(t.amount) || 0;
+    if (amt >= 0 || !NON_PURCHASE.some(([tag]) => tag === t.tag)) continue;
+    total += Math.abs(amt);
+    found.add(t.tag);
+  }
+  if (!total) return null;
+  const label = NON_PURCHASE.filter(([tag]) => found.has(tag)).map(([, l]) => l).join(" & ");
+  return { total, label };
+}
+
 // Distinct option lists for building filter dropdowns from real data.
 export function distinct(rows, fn) {
   return [...new Set(rows.map(fn).filter((v) => v != null && v !== ""))].sort();

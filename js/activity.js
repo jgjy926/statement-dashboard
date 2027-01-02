@@ -8,7 +8,7 @@
 import { store, loadStore } from "./app.js";
 import { deriveCards } from "./api.js";
 import { watchParts, monthYear, focusCard } from "./cards.js";
-import { esc } from "./util.js";
+import { esc, emptyHtml } from "./util.js";
 
 const WATCH_ORDER = { overdue: 0, awaiting: 1, dormant: 2 };
 const STATUS = {
@@ -19,6 +19,7 @@ const STATUS = {
 
 let statusFilter = "all";
 let bankFilter = "";
+let dormantOpen = false; // the Dormant section starts folded; kept across re-renders
 
 function bankName(id) {
   return store.config?.banks?.[id]?.bank_name || id || "Unknown bank";
@@ -115,7 +116,7 @@ function attentionPanel(raw) {
     return `<div class="panel"><div class="panel-head"><h2>Needs attention</h2></div>
       <div class="act-clear">✓ All statements in and parsed</div></div>`;
   }
-  const cardRows = cards.map((c) => {
+  const cardRow = (c) => {
     const p = watchParts(c.stmt_watch);
     return `<button class="attn-row ${c.stmt_watch.status}" data-bank="${esc(c.bank_id)}" data-last4="${esc(c.last4)}">
       <span class="attn-ico">${p.icon}</span>
@@ -125,7 +126,13 @@ function attentionPanel(raw) {
       </span>
       <span class="attn-go">›</span>
     </button>`;
-  }).join("");
+  };
+  const dormant = cards.filter((c) => c.stmt_watch.status === "dormant");
+  const urgentRows = cards.filter((c) => c.stmt_watch.status !== "dormant").map(cardRow).join("");
+  const dormantBlock = dormant.length ? `<details class="fold dormant-block" ${dormantOpen ? "open" : ""}>
+      <summary><h2>Dormant</h2><span class="count-pill quiet">${dormant.length}</span></summary>
+      ${dormant.map(cardRow).join("")}
+    </details>` : "";
   const failRows = fails.map((e) => `<div class="attn-row overdue">
       <span class="attn-ico">✕</span>
       <span class="attn-main">
@@ -135,7 +142,8 @@ function attentionPanel(raw) {
     </div>`).join("");
   return `<div class="panel attn-panel">
     <div class="panel-head"><h2>Needs attention</h2><span class="count-pill">${n}</span></div>
-    ${failRows}${cardRows}
+    ${failRows}${urgentRows || failRows ? "" : `<div class="act-clear">✓ Nothing urgent</div>`}${urgentRows}
+    ${dormantBlock}
   </div>`;
 }
 
@@ -165,7 +173,7 @@ function logPanel(raw) {
         ${banks.map((b) => `<option value="${esc(b)}" ${bankFilter === b ? "selected" : ""}>${esc(bankName(b))}</option>`).join("")}
       </select>
     </div>
-    ${rows.length ? rows.map(logRow).join("") : `<div class="empty">Nothing matches this filter</div>`}
+    ${rows.length ? rows.map(logRow).join("") : emptyHtml("Nothing matches this filter", "", [["show-all", "Show the whole log"]])}
   </div>`;
 }
 
@@ -185,6 +193,11 @@ export async function render(container) {
       location.hash = "#cards";
     })
   );
+  container.querySelector(".dormant-block")?.addEventListener("toggle", (e) => { dormantOpen = e.target.open; });
+  container.querySelector('[data-act="show-all"]')?.addEventListener("click", () => {
+    statusFilter = "all"; bankFilter = "";
+    render(container);
+  });
   container.querySelectorAll(".act-filters .seg button").forEach((b) =>
     b.addEventListener("click", () => { statusFilter = b.dataset.status; render(container); })
   );

@@ -15,3 +15,28 @@ export function todayIso(d = new Date()) {
   const p = (n) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
+
+// Credit tags store a positive amount; everything else is spend (negative).
+// Matches the parser's convention (see transaction_parser.py).
+const CREDIT_TAGS = new Set(["Cash Back", "Payment", "Refund"]);
+
+export function isCreditTag(tag) {
+  return CREDIT_TAGS.has(tag);
+}
+
+export function signedAmount(tag, magnitude) {
+  const m = Math.abs(Number(magnitude) || 0);
+  return isCreditTag(tag) ? m : -m;
+}
+
+// A "nothing here" block with one-tap ways out. Title, hint and labels are plain
+// text (escaped here). Each action is [name, label]; the tab wires the buttons
+// by their data-act name.
+export function emptyHtml(title, hint = "", actions = []) {
+  return `<div class="empty">
+    <div class="empty-title">${esc(title)}</div>
+    ${hint ? `<small>${esc(hint)}</small>` : ""}
+    ${actions.length ? `<div class="empty-actions">${actions.map(([act, label]) =>
+      `<button type="button" class="ghost-btn" data-act="${esc(act)}">${esc(label)}</button>`).join("")}</div>` : ""}
+  </div>`;
+}

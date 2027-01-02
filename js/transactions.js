@@ -1,15 +1,30 @@
 // Transactions tab: list, search, filter bar, row detail + edit.
 import {
   store, loadStore, formatMYR, formatDate, tagChip, entryBadge,
-  openSheet, closeSheet, showToast, TAG_COLORS, cardOptions,
+  openSheet, closeSheet, showToast, TAG_COLORS, cardOptions, dropTransaction, rerenderTab,
 } from "./app.js";
-import { updateTransaction } from "./api.js";
+import { updateTransaction, deleteTransaction } from "./api.js";
 import { searchRows, applyFilters, distinct } from "./filters.js";
-import { esc } from "./util.js";
+import { esc, emptyHtml, isCreditTag, signedAmount } from "./util.js";
 
 let query = "";
 let criteria = {};
 let filtersOpen = false;
+
+// Every filter: its key in `criteria`, its form control, and the plain text its
+// chip shows for a value (the value itself unless `text` says otherwise).
+const FILTERS = [
+  { key: "bank", id: "f-bank", label: "Bank", text: (v) => store.config?.banks?.[v]?.bank_name || v },
+  { key: "last4", id: "f-card", label: "Card", text: (v) => cardOptions().find((o) => o.id === v)?.label || `••${v}` },
+  { key: "tag", id: "f-tag", label: "Tag" },
+  { key: "category", id: "f-cat", label: "Category" },
+  { key: "statementId", id: "f-stmt", label: "Statement", text: (v) => statementOptions(store.rows).find((o) => o.id === v)?.label || v },
+  { key: "entryType", id: "f-type", label: "Type" },
+  { key: "dateFrom", id: "f-from", label: "From", text: (v) => formatDate(v) },
+  { key: "dateTo", id: "f-to", label: "To", text: (v) => formatDate(v) },
+  { key: "minAmount", id: "f-min", label: "Min", text: (v) => formatMYR(v) },
+  { key: "maxAmount", id: "f-max", label: "Max", text: (v) => formatMYR(v) },
+];
 
 // Cards tab calls this before routing to #transactions to pre-filter by card.
 export function setFilter(next) {
@@ -66,6 +81,36 @@ function statementOptions(rows) {
   return [...seen.values()].sort((a, b) => b.date.localeCompare(a.date));
 }
 
+function activeFilters() {
+  return FILTERS.filter((f) => criteria[f.key] != null && criteria[f.key] !== "");
+}
+
+function chipsHtml() {
+  return activeFilters().map((f) => {
+    const value = criteria[f.key];
+    const label = esc(`${f.label}: ${f.text ? f.text(value) : value}`);
+    return `<span class="filter-chip">${label}<button type="button" data-key="${f.key}" aria-label="Remove filter ${label}">×</button></span>`;
+  }).join("");
+}
+
+function filtersLabel() {
+  const n = activeFilters().length;
+  return `Filters ${n ? `(${n})` : ""}`;
+}
+
+// The rows, or why there are none and the quickest way out.
+function listHtml(rows) {
+  if (rows.length) return rows.map(rowHtml).join("");
+  if (!store.rows.length) {
+    return `<li>${emptyHtml("No transactions yet", "They show up here once a statement is read or you add one.", [["add", "Add a transaction"]])}</li>`;
+  }
+  const actions = [];
+  if (query) actions.push(["clear-search", "Clear search"]);
+  if (activeFilters().length) actions.push(["clear-filters", "Clear filters"]);
+  const what = actions.length === 2 ? "your search and filters" : query ? "your search" : "your filters";
+  return `<li>${emptyHtml("No matching transactions", `Nothing fits ${what}.`, actions)}</li>`;
+}
+
 export async function render(container) {
   if (!store.raw) await loadStore();
   if (!container.isConnected) return; // the user left this tab while it loaded
@@ -83,8 +128,9 @@ export async function render(container) {
     <div class="tab-head"><h1>Transactions</h1></div>
     <div class="search-bar">
       <input id="q" type="search" placeholder="Search merchant, description, amount" value="${esc(query)}">
-      <button id="toggle-filters" class="ghost-btn">Filters ${activeCount() ? `(${activeCount()})` : ""}</button>
+      <button id="toggle-filters" class="ghost-btn">${filtersLabel()}</button>
     </div>
+    <div class="filter-chips" role="group" aria-label="Active filters">${chipsHtml()}</div>
 
     <div class="filter-bar ${filtersOpen ? "" : "hidden"}" id="filter-bar">
       <label>Bank<select id="f-bank">${optionList(banks, criteria.bank)}</select></label>
@@ -101,9 +147,7 @@ export async function render(container) {
     </div>
 
     <div class="count-line">${filtered.length} of ${all.length} transactions</div>
-    <ul class="list txn-list">
-      ${filtered.length ? filtered.map(rowHtml).join("") : `<li class="empty">No matching transactions</li>`}
-    </ul>
+    <ul class="list txn-list">${listHtml(filtered)}</ul>
   `;
 
   // Search (live).
@@ -118,17 +162,15 @@ export async function render(container) {
     document.getElementById("filter-bar").classList.toggle("hidden", !filtersOpen);
   });
 
-  const bind = (id, key, isNum) =>
-    document.getElementById(id).addEventListener("change", (e) => {
-      const v = e.target.value;
-      if (v === "" || v == null) delete criteria[key];
-      else criteria[key] = isNum ? v : v;
-      rerenderList(container);
-    });
-  bind("f-bank", "bank"); bind("f-card", "last4"); bind("f-tag", "tag");
-  bind("f-cat", "category"); bind("f-stmt", "statementId"); bind("f-type", "entryType");
-  bind("f-from", "dateFrom"); bind("f-to", "dateTo");
-  bind("f-min", "minAmount", true); bind("f-max", "maxAmount", true);
+  for (const f of FILTERS) {
+    document.getElementById(f.id).addEventListener("change", (e) => setCriterion(f, e.target.value, container));
+  }
+  container.querySelector(".filter-chips").addEventListener("click", (e) => {
+    const f = FILTERS.find((x) => x.key === e.target.dataset.key);
+    if (!f) return;
+    document.getElementById(f.id).value = "";
+    setCriterion(f, "", container);
+  });
 
   document.getElementById("clear-filters").addEventListener("click", () => {
     criteria = {}; query = ""; render(container);
@@ -137,18 +179,20 @@ export async function render(container) {
   wireRows(container);
 }
 
-function activeCount() {
-  return Object.values(criteria).filter((v) => v !== "" && v != null).length;
+// Set one filter (an empty value removes it) and show the result.
+function setCriterion(f, value, container) {
+  if (value === "" || value == null) delete criteria[f.key];
+  else criteria[f.key] = value;
+  container.querySelector(".filter-chips").innerHTML = chipsHtml();
+  document.getElementById("toggle-filters").textContent = filtersLabel();
+  rerenderList(container);
 }
 
 function rerenderList(container) {
   const filtered = applyFilters(searchRows(store.rows, query), criteria);
   container.querySelector(".count-line").textContent =
     `${filtered.length} of ${store.rows.length} transactions`;
-  container.querySelector(".txn-list").innerHTML =
-    filtered.length ? filtered.map(rowHtml).join("") : `<li class="empty">No matching transactions</li>`;
-  const tf = document.getElementById("toggle-filters");
-  tf.textContent = `Filters ${activeCount() ? `(${activeCount()})` : ""}`;
+  container.querySelector(".txn-list").innerHTML = listHtml(filtered);
   wireRows(container);
 }
 
@@ -156,6 +200,18 @@ function wireRows(container) {
   container.querySelectorAll(".txn-row").forEach((el) =>
     el.addEventListener("click", () => openDetail(el.dataset.id, container))
   );
+  // The empty state's buttons.
+  const on = (act, run) =>
+    container.querySelector(`.txn-list [data-act="${act}"]`)?.addEventListener("click", run);
+  on("clear-search", () => { query = ""; render(container); });
+  on("clear-filters", () => { criteria = {}; render(container); });
+  on("add", () => { location.hash = "#add"; });
+}
+
+// Hand-typed entries only. The Worker relabels one "adjusted" once it has been
+// edited, but it stays in the manual statement, so check that as well.
+function isHandTyped(t) {
+  return t.entry_type === "manual" || t.statement_type === "manual";
 }
 
 function openDetail(id, container) {
@@ -169,7 +225,9 @@ function openDetail(id, container) {
     node.innerHTML = editView(t);
     node.querySelector("#cancel-btn").addEventListener("click", closeSheet);
     node.querySelector("#save-btn").addEventListener("click", () => saveEdit(t, node, container));
+    wireAmount(t, node);
   });
+  node.querySelector("#delete-btn")?.addEventListener("click", (e) => removeEntry(t, e.target));
   openSheet(node);
 }
 
@@ -190,7 +248,10 @@ function detailView(t) {
     ${field("Original", t.original_amount ? `${t.original_amount} ${t.original_currency || ""}` : "—")}
     ${field("Entry type", t.entry_type)}
     ${field("Notes", t.notes)}
-    <button id="edit-btn" class="primary-btn">Edit</button>
+    <div class="sheet-actions">
+      ${isHandTyped(t) ? `<button id="delete-btn" class="ghost-btn danger">Delete</button>` : ""}
+      <button id="edit-btn" class="primary-btn">Edit</button>
+    </div>
   `;
 }
 
@@ -204,7 +265,8 @@ function editView(t) {
     <div class="sheet-head"><h2>Edit transaction</h2></div>
     <label>Date<input id="e-date" type="date" value="${esc(dateVal)}"></label>
     <label>Description<input id="e-desc" value="${esc(t.description)}"></label>
-    <label>Amount<input id="e-amt" type="number" step="0.01" value="${esc(t.amount)}"></label>
+    <label>Amount<input id="e-amt" type="number" step="0.01" value="${esc(t.amount)}" aria-describedby="e-amt-preview"></label>
+    <div id="e-amt-preview" class="amt-preview" aria-live="polite"></div>
     <label>Tag<select id="e-tag">${tagOpts}</select></label>
     <label>Category<input id="e-cat" value="${esc(t.category)}"></label>
     <label>Notes<textarea id="e-notes">${esc(t.notes)}</textarea></label>
@@ -215,12 +277,70 @@ function editView(t) {
   `;
 }
 
+// The amount that will be saved for what is in the edit form, or null if there
+// is no number. As on the Add tab, a plain number takes the tag's sign. A typed
+// minus is kept, and so is the plus on a row that is already a credit under
+// this tag (e.g. a reversed fee), so editing its notes can't turn it into spend.
+function amountToSave(t, typed, tag) {
+  if (String(typed).trim() === "" || !Number.isFinite(Number(typed))) return null;
+  const n = Number(typed);
+  if (n < 0 || (Number(t.amount) > 0 && tag === t.tag)) return n;
+  return n === 0 ? 0 : signedAmount(tag, n);
+}
+
+// Keep the sign right as the tag changes, and say what will be saved.
+function wireAmount(t, node) {
+  const amt = node.querySelector("#e-amt");
+  const tagSel = node.querySelector("#e-tag");
+  const preview = node.querySelector("#e-amt-preview");
+  let lastTag = tagSel.value;
+
+  const show = () => {
+    const n = amountToSave(t, amt.value, tagSel.value);
+    preview.textContent = n === null
+      ? "Enter an amount"
+      : `Saves as: ${formatMYR(n)}${n ? ` (${n < 0 ? "Spend" : "Credit"})` : ""}`;
+    preview.className = `amt-preview ${n === null ? "" : n < 0 ? "neg" : "pos"}`;
+  };
+  tagSel.addEventListener("change", () => {
+    const tag = tagSel.value;
+    if (isCreditTag(tag) !== isCreditTag(lastTag) && Number(amt.value)) {
+      const size = Math.abs(Number(amt.value));
+      // Back on the saved tag: the sign it was saved with, which may be unusual.
+      amt.value = tag === t.tag && Number(t.amount) ? size * Math.sign(t.amount) : signedAmount(tag, size);
+    }
+    lastTag = tag;
+    show();
+  });
+  amt.addEventListener("input", show);
+  show();
+}
+
+async function removeEntry(t, btn) {
+  const what = `"${t.merchant || t.description || "this entry"}" (${formatMYR(t.amount)})`;
+  if (!window.confirm(`Delete ${what}? This can't be undone.`)) return;
+  btn.disabled = true; btn.textContent = "Deleting…";
+  try {
+    await deleteTransaction(t.id);
+  } catch { // the API helper already showed why
+    btn.disabled = false; btn.textContent = "Delete";
+    return;
+  }
+  dropTransaction(t.id);
+  closeSheet();
+  showToast("Entry deleted");
+  rerenderTab("transactions");
+}
+
 async function saveEdit(t, node, container) {
+  const tag = node.querySelector("#e-tag").value;
+  const amount = amountToSave(t, node.querySelector("#e-amt").value, tag);
+  if (amount === null) { showToast("Amount is required", "error"); return; }
   const payload = {
     id: t.id,
     description: node.querySelector("#e-desc").value,
-    amount: node.querySelector("#e-amt").value,
-    tag: node.querySelector("#e-tag").value,
+    amount: String(amount),
+    tag,
     category: node.querySelector("#e-cat").value,
     notes: node.querySelector("#e-notes").value,
   };

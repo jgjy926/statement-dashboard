@@ -21,13 +21,6 @@ export function monthYear(iso) {
   return d.toLocaleDateString("en-GB", { month: "short", year: "numeric" });
 }
 
-// A short month like "Aug" (no year), for compact buttons.
-function monthShort(iso) {
-  const d = new Date(`${(iso || "").slice(0, 10)}T00:00:00`);
-  if (isNaN(d)) return esc(iso);
-  return d.toLocaleDateString("en-GB", { month: "short" });
-}
-
 // Turn a card's awaited cycles into display parts. The headline names the
 // NEWEST awaited cycle (the "current" statement the Nil button clears); older
 // unbilled cycles are summarised as "+N earlier". `target` is the cycle the
@@ -73,10 +66,12 @@ function missingBanner(c) {
     html += `<div class="cc-missing ${w.status}">
       <span class="ccm-ico">${p.icon}</span>
       <span class="ccm-txt"><b>${p.headline}</b><i>${p.sub}</i></span>
-      <button class="ccm-nil" ${attrs} data-cycle="${p.target.ym}"
-        title="No spend this cycle — clear ${monthYear(p.target.statement_date)}">Nil ${monthShort(p.target.statement_date)}</button>
-      <button class="ccm-close ${c.suggest_close ? "suggest" : ""}" ${attrs} data-after="${w.last_statement_date}"
-        title="Card closed or balance transfer ended — stop expecting statements">Close</button>
+      <span class="ccm-actions">
+        <button class="ccm-nil" ${attrs} data-cycle="${p.target.ym}"
+          title="No spend this cycle — clear ${monthYear(p.target.statement_date)}">Mark ${monthYear(p.target.statement_date)} Nil</button>
+        <button class="ccm-close ${c.suggest_close ? "suggest" : ""}" ${attrs} data-after="${esc(w.last_statement_date)}"
+          title="Card closed or balance transfer ended — stop expecting statements">Close</button>
+      </span>
     </div>
     ${c.suggest_close ? `<div class="ccm-hint">Looks finished — close the card if no more statements are coming.</div>` : ""}`;
   }
@@ -88,7 +83,7 @@ function missingBanner(c) {
       <span class="ccm-ico">✓</span>
       <span class="ccm-txt"><b>No spend confirmed</b><i>${months}</i></span>
       <button class="ccm-undo" ${attrs} data-cycles="${cycles}">Undo</button>
-      ${w.missing.length ? "" : `<button class="ccm-close ${c.suggest_close ? "suggest" : ""}" ${attrs} data-after="${w.last_statement_date}"
+      ${w.missing.length ? "" : `<button class="ccm-close ${c.suggest_close ? "suggest" : ""}" ${attrs} data-after="${esc(w.last_statement_date)}"
         title="Card closed or balance transfer ended — stop expecting statements">Close</button>`}
     </div>`;
   }
@@ -152,40 +147,99 @@ function cardHtml(c) {
 // re-render at once, then save in the background. The old flow reloaded /data
 // after every tap, which re-downloads every year file from Koofr (slow).
 // If the save fails (the API helper already shows an error toast), the
-// touched keys are put back. `patch` maps key → new value; undefined deletes.
+// touched keys go back to what the server last accepted. `patch` maps key →
+// new value; undefined deletes. With `undo` (a function that reverses the mark)
+// the toast shows at once, offers Undo, and says so until the save has landed.
 let saveQueue = Promise.resolve();
-async function optimisticWrite(mapName, patch, save, toast) {
+const unsaved = new Map(); // "map/key" → { raw, saved, pending }
+async function optimisticWrite(mapName, patch, save, toast, undo) {
+  if (!store.raw) { // Undo tapped while a refresh is loading
+    try { await loadStore(); } catch { return; }
+  }
   const raw = store.raw;
   const map = (raw[mapName] = raw[mapName] || {});
-  const before = {};
-  for (const k of Object.keys(patch)) before[k] = map[k];
-  const apply = (vals) => {
-    for (const [k, v] of Object.entries(vals)) {
-      if (v === undefined) delete map[k];
-      else map[k] = v;
+  const put = (k, v) => {
+    if (v === undefined) delete map[k];
+    else map[k] = v;
+  };
+  // Mark and Undo can both be waiting to save. So remember each key's last
+  // saved value and go back to that: the value just before this write may
+  // itself never have been saved.
+  const marks = Object.entries(patch).map(([k, value]) => {
+    const id = `${mapName}/${k}`;
+    let m = unsaved.get(id);
+    if (!m || m.raw !== raw) unsaved.set(id, (m = { raw, saved: map[k], pending: 0 }));
+    m.pending++;
+    put(k, value);
+    return { id, k, value, m };
+  });
+  const settle = (ok) => {
+    for (const { id, k, value, m } of marks) {
+      if (ok) m.saved = value;
+      if (--m.pending) continue; // a later write to this key is still to come
+      if (unsaved.get(id) === m) unsaved.delete(id);
+      if (!ok) put(k, m.saved);
     }
   };
   const rerender = () => {
     updateActivityBadge();
-    // Only if Cards is still showing: the save may outlast the visit.
-    rerenderTab("cards");
+    // Whichever of these is on screen: the save, or an Undo, may outlast the
+    // visit to Cards, and the other two show the same marks.
+    for (const tab of ["cards", "overview", "activity"]) rerenderTab(tab);
   };
 
-  apply(patch);
   rerender();
+  const action = undo && { label: "Undo", run: undo };
+  const saving = undo ? showToast(`${toast} · saving…`, "info", { action, sticky: true }) : null;
   // The Worker read-modify-writes dashboard_state.json, so two saves in flight
   // at once could drop one. Queue them: each starts after the previous ends.
   const run = saveQueue.then(save);
   saveQueue = run.catch(() => {});
   try {
     await run;
-    showToast(toast);
+    settle(true);
+    if (!undo) showToast(toast);
+    else if (saving.open) showToast(toast, "info", { action });
   } catch {
+    saving?.close();
+    settle(false);
     // A refresh meanwhile replaced store.raw with server truth: leave it.
-    if (store.raw !== raw) return;
-    apply(before);
-    rerender();
+    if (store.raw === raw) rerender();
   }
+}
+
+// The three marks. Setting one offers Undo, which is the same call reversed.
+function markPaid(stmt, last4, paid) {
+  return optimisticWrite("paid_status",
+    { [`${stmt}:${last4}`]: paid ? { paid: true, paid_at: new Date().toISOString() } : undefined },
+    () => setCardPaid({ statement_id: stmt, last4, paid }),
+    `••${last4} marked ${paid ? "paid" : "unpaid"}`,
+    paid ? () => markPaid(stmt, last4, false) : null);
+}
+
+function markNil(bank, last4, cycles, nil) {
+  const patch = {};
+  for (const ym of cycles) {
+    patch[`${bank}:${last4}:${ym}`] = nil ? { nil: true, marked_at: new Date().toISOString() } : undefined;
+  }
+  const months = cycles.map((ym) => monthYear(`${ym}-01`)).join(", ");
+  return optimisticWrite("nil_statements", patch,
+    () => setCardNil({ bank_id: bank, last4, cycles, nil }),
+    `••${last4} ${months} ${nil ? "marked Nil" : "no longer Nil"}`,
+    nil ? () => markNil(bank, last4, cycles, false) : null);
+}
+
+// `closing` = { closed_after, reason } closes the card; null reopens it.
+function markClosed(bank, last4, closing) {
+  const value = closing ? {
+    status: "closed",
+    closed_after: closing.closed_after ? closing.closed_after.slice(0, 10) : null,
+    reason: (closing.reason || "").trim().slice(0, 80) || null,
+  } : undefined;
+  return optimisticWrite("card_status", { [`${bank}:${last4}`]: value },
+    () => setCardStatus({ bank_id: bank, last4, ...(closing ? { status: "closed", ...closing } : { status: "active" }) }),
+    `••${last4} ${closing ? "closed" : "reopened"}`,
+    closing ? () => markClosed(bank, last4, null) : null);
 }
 
 // The Activity tab links each awaiting card here: it sets the card to focus,
@@ -210,7 +264,7 @@ export async function render(container) {
   // when the Activity tab asked to focus one of them.
   const focusClosed = pendingFocus && closed.some((c) => `card-${c.bank_id}-${c.last4}` === pendingFocus);
   const closedPanel = closed.length ? `
-      <details class="panel closed-panel" ${focusClosed ? "open" : ""}>
+      <details class="panel fold closed-panel" ${focusClosed ? "open" : ""}>
         <summary><h2>Closed cards</h2><span class="count-pill">${closed.length}</span></summary>
         <div class="cards-col">${closed.map((c) => closedCardHtml({ ...c, name: `${c.name || "Card"} · ${bankLabel(c.bank_id)}` })).join("")}</div>
       </details>` : "";
@@ -248,55 +302,27 @@ export async function render(container) {
   container.querySelectorAll(".paid-toggle").forEach((btn) =>
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
-      const paid = btn.dataset.paid === "1";
-      const key = `${btn.dataset.stmt}:${btn.dataset.last4}`;
-      optimisticWrite("paid_status",
-        { [key]: paid ? undefined : { paid: true, paid_at: new Date().toISOString() } },
-        () => setCardPaid({ statement_id: btn.dataset.stmt, last4: btn.dataset.last4, paid: !paid }),
-        paid ? "Marked unpaid" : "Marked paid");
+      markPaid(btn.dataset.stmt, btn.dataset.last4, btn.dataset.paid !== "1");
     })
   );
 
-  // "Nil <month>" → mark the current awaited cycle as no-spend; "Undo" → clear
-  // the no-spend marks again. Both must not trigger the card's tap-to-filter.
-  const nilWrite = (btn, cycles, nil) => {
-    const patch = {};
-    for (const ym of cycles) {
-      patch[`${btn.dataset.bank}:${btn.dataset.last4}:${ym}`] =
-        nil ? { nil: true, marked_at: new Date().toISOString() } : undefined;
-    }
-    optimisticWrite("nil_statements", patch,
-      () => setCardNil({ bank_id: btn.dataset.bank, last4: btn.dataset.last4, cycles, nil }),
-      nil ? "Marked no-spend" : "No-spend removed");
-  };
+  // "Mark <month> Nil" → mark the current awaited cycle as no-spend; "Undo" →
+  // clear the no-spend marks again. Neither may trigger tap-to-filter.
   container.querySelectorAll(".ccm-nil").forEach((btn) =>
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
-      nilWrite(btn, [btn.dataset.cycle], true);
+      markNil(btn.dataset.bank, btn.dataset.last4, [btn.dataset.cycle], true);
     })
   );
   container.querySelectorAll(".ccm-undo").forEach((btn) =>
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
-      nilWrite(btn, btn.dataset.cycles.split(","), false);
+      markNil(btn.dataset.bank, btn.dataset.last4, btn.dataset.cycles.split(","), false);
     })
   );
 
   // "Close" → mark the card closed as of its last statement (asks for a short
   // reason); "Reopen" → clear the mark. Neither may trigger tap-to-filter.
-  const statusWrite = (btn, body, toast) => {
-    const key = `${btn.dataset.bank}:${btn.dataset.last4}`;
-    const value = body.status === "closed"
-      ? {
-          status: "closed",
-          closed_after: body.closed_after ? body.closed_after.slice(0, 10) : null,
-          reason: (body.reason || "").trim().slice(0, 80) || null,
-        }
-      : undefined;
-    optimisticWrite("card_status", { [key]: value },
-      () => setCardStatus({ bank_id: btn.dataset.bank, last4: btn.dataset.last4, ...body }),
-      toast);
-  };
   container.querySelectorAll(".ccm-close").forEach((btn) =>
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -306,13 +332,13 @@ export async function render(container) {
         "Balance transfer ended"
       );
       if (reason === null) return; // cancelled
-      statusWrite(btn, { status: "closed", closed_after: btn.dataset.after, reason }, "Card closed");
+      markClosed(btn.dataset.bank, btn.dataset.last4, { closed_after: btn.dataset.after, reason });
     })
   );
   container.querySelectorAll(".cc-reopen").forEach((btn) =>
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
-      statusWrite(btn, { status: "active" }, "Card reopened");
+      markClosed(btn.dataset.bank, btn.dataset.last4, null);
     })
   );
 }

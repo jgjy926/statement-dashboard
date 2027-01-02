@@ -12,8 +12,9 @@ class ApiError extends Error {
 }
 
 // Single shared request helper: injects auth, encodes/decodes JSON, checks ok,
-// and surfaces any failure as an error toast (never fails silently).
-async function request(path, { method = "GET", body } = {}) {
+// and surfaces any failure as an error toast (never fails silently). `explain`
+// may turn (status, server message) into a clearer message for one endpoint.
+async function request(path, { method = "GET", body, explain } = {}) {
   let res;
   try {
     res = await fetch(`${API_BASE}${path}`, {
@@ -40,7 +41,8 @@ async function request(path, { method = "GET", body } = {}) {
   }
 
   if (!res.ok) {
-    const msg = (payload && payload.error) || `Request failed (HTTP ${res.status})`;
+    const serverMsg = (payload && payload.error) || "";
+    const msg = explain?.(res.status, serverMsg) || serverMsg || `Request failed (HTTP ${res.status})`;
     showToast(msg, "error");
     throw new ApiError(msg, res.status);
   }
@@ -74,6 +76,24 @@ export function postManualEntry(data) {
 
 export function updateTransaction(data) {
   return request("/update", { method: "POST", body: data });
+}
+
+// Delete a hand-typed entry. The Worker answers 404 both when the entry is gone
+// and when an older Worker has no /delete route, so tell the two apart.
+export function deleteTransaction(id) {
+  return request("/delete", {
+    method: "POST",
+    body: { id },
+    explain: (status, serverMsg) => {
+      if (status === 404 && /^transaction not found/i.test(serverMsg)) {
+        return "This entry is no longer on the server. Refresh to update the list.";
+      }
+      if ([404, 405, 501].includes(status)) {
+        return "Nothing was deleted: this server can't delete entries yet. Update the Worker, then try again.";
+      }
+      return null;
+    },
+  });
 }
 
 export function createInstalmentPlan(data) {
@@ -124,6 +144,7 @@ export function flattenTransactions(data) {
         bank_id: txn.bank_id || stmt.bank_id,
         statement_id: stmt.statement_id,
         statement_date: stmt.statement_date || null,
+        statement_type: stmt.statement_type || null,
         // card object is on the txn; fall back to statement-level fields.
         card: txn.card || {
           last4: stmt.card_last4,

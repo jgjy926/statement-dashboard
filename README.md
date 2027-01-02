@@ -53,8 +53,10 @@ Worker must not accept it any more.
 
 ## Tabs
 
-Overview · Cards · Transactions · Add · Merchants · Cash Back · Instalments ·
-Settings.
+In the bottom bar: Overview · Cards · Transactions · Add · **More**. The More menu holds
+Activity · Cash Back · Instalments · Merchants · Settings, and shows the Activity count on
+its button. Every tab keeps its own `#tab` link. `PRIMARY_TABS` in `js/app.js` decides which
+tabs are in the bar.
 
 ## Android app
 
