@@ -20,7 +20,7 @@
 // totals and move to a separate "Completed" section.
 import {
   store, loadStore, formatMYR, tagChip,
-  openSheet, closeSheet, showToast,
+  openSheet, closeSheet, showToast, cardOptions,
 } from "./app.js";
 import { createInstalmentPlan, updateInstalmentPlan, deleteInstalmentPlan } from "./api.js";
 import { instalmentTrend } from "./charts.js";
@@ -554,7 +554,6 @@ function planHtml(p) {
 function openForm(plan, container, prefill = null) {
   const isEdit = !!plan;
   const values = plan || prefill;
-  const cards = [...new Set((store.rows || []).map((t) => t.card?.last4).filter(Boolean))];
   const node = document.createElement("div");
   node.className = "sheet-content";
   node.innerHTML = `
@@ -568,7 +567,7 @@ function openForm(plan, container, prefill = null) {
       <option value="Instalment" ${values?.tag === "Instalment" ? "selected" : ""}>Instalment</option>
       <option value="Balance Transfer" ${values?.tag === "Balance Transfer" ? "selected" : ""}>Balance Transfer</option>
     </select></label>
-    <label>Card<select id="p-card"><option value="">—</option>${cards.map((l) => `<option value="${esc(l)}" ${values?.last4 === l ? "selected" : ""}>••${esc(l)}</option>`).join("")}</select></label>
+    <label>Card<select id="p-card"><option value="">—</option>${cardOptions().map((c) => `<option value="${esc(c.id)}" ${values?.last4 === c.id ? "selected" : ""}>${esc(c.label)}</option>`).join("")}</select></label>
     <label>Note<textarea id="p-note">${esc(values?.note)}</textarea></label>
     <div class="sheet-actions">
       <button id="p-cancel" class="ghost-btn">Cancel</button>

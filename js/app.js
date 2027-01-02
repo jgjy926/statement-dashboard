@@ -1,5 +1,5 @@
 // App shell: shared conventions, components, tab routing, init.
-import { fetchData, fetchConfig, flattenTransactions } from "./api.js";
+import { fetchData, fetchConfig, flattenTransactions, deriveCards } from "./api.js";
 
 import * as overview from "./overview.js";
 import * as transactions from "./transactions.js";
@@ -87,6 +87,25 @@ export async function loadStore() {
   store.config = config;
   updateActivityBadge();
   return store;
+}
+
+// Every card that has transactions, for a card dropdown: [{ id: last4, label }],
+// labelled "Card name ••1234" and sorted by label. A card without a name shows
+// its bank instead. Two banks can share the same last four digits; those cards
+// share one entry, which names both.
+export function cardOptions() {
+  const cards = deriveCards(store.raw);
+  const bankName = (id) => store.config?.banks?.[id]?.bank_name || id;
+  const last4s = [...new Set(store.rows.map((t) => t.card?.last4).filter(Boolean))];
+  return last4s
+    .map((last4) => {
+      const names = cards
+        .filter((c) => c.last4 === last4)
+        .map((c) => (c.name && c.name !== last4 ? c.name : bankName(c.bank_id)))
+        .filter(Boolean);
+      return { id: last4, label: `${[...new Set(names)].join(" / ")} ••${last4}`.trim() };
+    })
+    .sort((a, b) => a.label.localeCompare(b.label));
 }
 
 // Count of awaiting statements + unresolved parse failures on the Activity tab.

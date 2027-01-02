@@ -1,7 +1,7 @@
 // Transactions tab: list, search, filter bar, row detail + edit.
 import {
   store, loadStore, formatMYR, formatDate, tagChip, entryBadge,
-  openSheet, closeSheet, showToast, TAG_COLORS,
+  openSheet, closeSheet, showToast, TAG_COLORS, cardOptions,
 } from "./app.js";
 import { updateTransaction } from "./api.js";
 import { searchRows, applyFilters, distinct } from "./filters.js";
@@ -72,7 +72,6 @@ export async function render(container) {
   const all = store.rows;
 
   const banks = distinct(all, (t) => t.bank_id);
-  const last4s = distinct(all, (t) => t.card?.last4);
   const tags = distinct(all, (t) => t.tag);
   const cats = distinct(all, (t) => t.category || t.merchant_category);
   const types = distinct(all, (t) => t.entry_type);
@@ -89,7 +88,7 @@ export async function render(container) {
 
     <div class="filter-bar ${filtersOpen ? "" : "hidden"}" id="filter-bar">
       <label>Bank<select id="f-bank">${optionList(banks, criteria.bank)}</select></label>
-      <label>Card<select id="f-card">${optionList(last4s, criteria.last4)}</select></label>
+      <label>Card<select id="f-card">${labelOptionList(cardOptions(), criteria.last4)}</select></label>
       <label>Tag<select id="f-tag">${optionList(tags, criteria.tag)}</select></label>
       <label>Category<select id="f-cat">${optionList(cats, criteria.category)}</select></label>
       <label>Statement<select id="f-stmt">${labelOptionList(stmts, criteria.statementId)}</select></label>
